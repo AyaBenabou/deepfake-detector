@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "DeepFake Detector",
+    "slug": "deepfake-detector",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "android": {
+      "package": "com.ensmr.deepfakedetector"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.ensmr.deepfakedetector"
+    },
+    "plugins": [
+      "expo-status-bar"
+    ]
+  }
+}

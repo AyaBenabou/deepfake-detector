@@ -156,12 +156,25 @@ def predict_video(video_path: str | Path) -> dict[str, Any]:
         }
 
     fake_probability = sum(model_scores.values()) / len(model_scores)
+    if fake_probability >= 0.6:
+        label = "probablement généré"
+        explanation = "Des artefacts visuels caractéristiques d'une génération par IA ont été détectés sur les frames analysées."
+    elif fake_probability <= 0.4:
+        label = "probablement réel"
+        explanation = "Aucune anomalie visuelle significative détectée sur les frames échantillonnées."
+    else:
+        label = "incertain"
+        explanation = "Résultat intermédiaire entre les modèles visuels ; vérification humaine conseillée."
+
     return {
-        "score": fake_probability,
-        "label": "probablement généré" if fake_probability >= 0.5 else "probablement réel",
+        "media_type": "video",
+        "score": round(fake_probability, 4),
+        "label": label,
+        "segments_suspects": [],
+        "explication": explanation,
         "elapsed_seconds": None,
-        "duration_seconds": duration_seconds,
+        "duration_seconds": round(duration_seconds, 2),
         "sampled_frames": len(images),
-        "models": model_scores,
+        "models": {k: round(v, 4) for k, v in model_scores.items()},
         "device": str(DEVICE),
     }
