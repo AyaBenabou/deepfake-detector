@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "SynthScan",
+    "slug": "synthscan",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": [
+      "onnxruntime-react-native"
+    ],
+    "web": {
+      "bundler": "metro"
+    },
+    "android": {
+      "package": "com.synthscan.app"
+    },
+    "extra": {
+      "eas": {
+        "projectId": "f9cea5c7-7cc6-4e38-8116-44e54866e770"
+      }
+    }
+  }
+}
