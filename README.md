@@ -1,50 +1,55 @@
-# SynthScan — Détecteur de deepfakes (Full Local + API Serveur)
+# SynthScan — Détecteur de deepfakes multimodal (Image, Vidéo & Audio)
 
 Application minimaliste et modulaire à **double mode d'exécution** :
-- **Mode Local (par défaut)** : l'application exécute elle-même le modèle `effb0_faces.onnx` directement sur l'appareil (navigateur via `onnxruntime-web` WASM hors-ligne, ou Android/iOS via `onnxruntime-react-native`), avec calcul local du score **et** de la carte de chaleur CAM — **sans aucun serveur**.
-- **Mode Serveur (optionnel)** : envoi stateless vers l'API REST FastAPI (`POST /analyze`) pour déporter l'inférence (ou pour les modèles lourds vidéo/audio).
+- **Mode Local (par défaut pour les images)** : l'application exécute `effb0_faces.onnx` directement sur l'appareil (navigateur via `onnxruntime-web` WASM hors-ligne, ou Android/iOS via `onnxruntime-react-native`), avec calcul local du score **et** de la carte de chaleur CAM — **sans aucun serveur**.
+- **Mode Serveur (API FastAPI)** : envoi stateless vers l'API REST FastAPI (`POST /analyze`) pour les 3 modalités :
+  - **Image** : EfficientNet-B0 (`effb0_faces.pt`) + Grad-CAM
+  - **Vidéo** : ensemble EfficientNet-B0 (`efficientnet_b0_best.pt`) + ResNet50 (`resnet50_best.pt`) sur 16 frames OpenCV
+  - **Audio** : ResNet-18 sur spectrogrammes Log-Mel 16 kHz / fenêtres de 4s (`best_audio_model.pth`)
 
 ---
 
 ## Structure du projet
 
 ```text
-mobile/
-├── App.js                         # Écran unique minimal
-├── app.json / metro.config.js     # Config Expo + support assets .onnx + plugin ORT natif
-├── assets/models/
-│   └── effb0_faces.onnx           # Modèle image embarqué (logits + carte CAM)
-├── public/ort/                    # Runtime WASM copié par npm install (100 % hors-ligne)
-└── src/
-    ├── config.js                  # Mode par défaut ("local") et URL serveur optionnelle
-    ├── analyze.js                 # Routeur unique : local (appareil) vs serveur (API)
-    ├── api.js                     # Client REST stateless (mode Serveur uniquement)
-    ├── local/
-    │   ├── index.js               # Dispatcher local (image / stubs vidéo & audio)
-    │   ├── scoring.js             # Règle des 3 bandes + format JSON commun
-    │   ├── preprocess.js          # Normalisation ImageNet 224×224 + superposition CAM
-    │   ├── engine.web.js          # Moteur ONNX navigateur (onnxruntime-web, WASM local)
-    │   └── engine.native.js       # Moteur ONNX natif Android/iOS (onnxruntime-react-native)
-    └── components/
-        ├── ModeBar.js             # Bascule Local (appareil) / Serveur (API)
-        ├── MediaPicker.js         # Sélection média + aperçu + lancement
-        └── ResultCard.js          # Verdict 3 bandes, score, fiabilité, heatmap et texte
+audio/
+└── 01_exploration_audio_deepfake.py   # Script d'entraînement / évaluation ResNet-18 Log-Mel
 
 backend/
-├── main.py                        # API REST stateless (/health, /analyze, /analyze/{modality})
-├── export_onnx.py                 # Convertit weights/effb0_faces.pt -> mobile/assets/models/effb0_faces.onnx
+├── main.py                            # API REST stateless (/health, /api/status, /analyze, /analyze/{modality}, /api/audio|video/analyze)
+├── export_onnx.py                     # Convertit weights/effb0_faces.pt -> mobile/assets/models/effb0_faces.onnx
 ├── requirements.txt
-├── weights/effb0_faces.pt
+├── weights/
+│   ├── effb0_faces.pt                 # Modèle image (EfficientNet-B0 timm, 2 classes)
+│   ├── efficientnet_b0_best.pt        # Modèle vidéo #1 (torchvision EfficientNet-B0, 1 logit)
+│   ├── resnet50_best.pt               # Modèle vidéo #2 (torchvision ResNet50, 1 logit)
+│   └── best_audio_model.pth           # Modèle audio (ResNet-18 1 canal, à placer localement)
 └── models/
-    ├── fusion.py                  # Règle des 3 bandes + format JSON commun
-    ├── image_model.py             # EfficientNet-B0 + Grad-CAM (actif)
-    ├── video_model.py             # Stub prêt à recevoir tes poids vidéo
-    └── audio_model.py             # Stub prêt à recevoir tes poids audio
+    ├── fusion.py                      # Règle des 3 bandes + format JSON commun
+    ├── image_model.py                 # EfficientNet-B0 + Grad-CAM
+    ├── video_model.py                 # Ensemble EfficientNet-B0 + ResNet50 (16 frames OpenCV)
+    └── audio_model.py                 # ResNet-18 Log-Mel 16 kHz + découpage par fenêtres de 4s
+
+mobile/
+├── App.js                             # Écran unique minimal (image / vidéo / audio)
+├── app.json / metro.config.js         # Config Expo + support assets .onnx + plugin ORT natif
+├── assets/models/
+│   └── effb0_faces.onnx               # Modèle image embarqué (logits + carte CAM)
+├── public/ort/                        # Runtime WASM copié par npm install (100 % hors-ligne)
+└── src/
+    ├── config.js                      # Mode par défaut ("local") et URL serveur
+    ├── analyze.js                     # Routeur unique : local (appareil) vs serveur (API)
+    ├── api.js                         # Client REST stateless (mode Serveur)
+    ├── local/                         # Moteur ONNX embarqué (image)
+    └── components/
+        ├── ModeBar.js                 # Bascule Local (appareil) / Serveur (API)
+        ├── MediaPicker.js             # Sélection média (image / vidéo / audio) + aperçu
+        └── ResultCard.js              # Verdict 3 bandes, score, détails par modèle, heatmap et segments
 ```
 
 ---
 
-## 1. Utiliser l'app en Full Local (sans lancer le backend)
+## 1. Utiliser l'app en Full Local (images, sans serveur)
 
 ```powershell
 cd mobile
@@ -55,38 +60,43 @@ npm install
   ```powershell
   npm run web
   ```
-  Le mode **Local (appareil)** est sélectionné par défaut : l'image est analysée directement dans le navigateur par `effb0_faces.onnx` (WASM servi localement depuis `public/ort/`). Aucune requête réseau vers un serveur.
-
-- **Générer un `.apk` Android sans Android Studio (EAS Build gratuit)** :
+- **Générer un `.apk` Android sans Android Studio (EAS Build)** :
   ```powershell
   npm install -g eas-cli
   cd mobile
   eas login
   eas build -p android --profile preview
   ```
-  À la fin du build cloud, Expo affiche un QR code et un lien direct pour installer l'`.apk` sur ton téléphone (inférence 100 % locale avec `onnxruntime-react-native`).
-
-- **Sur Android en local (si Android Studio / SDK est installé)** :
+- **Sur Android en local** :
   ```powershell
   npm run android
   ```
 
 ---
 
-## 2. Mode Serveur API REST (optionnel)
+## 2. Mode Serveur API REST (Image + Vidéo + Audio)
 
-Si tu veux tester ou héberger le backend FastAPI :
+1. Installe les dépendances Python :
+   ```powershell
+   cd backend
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+   ```
+2. Vérifie les checkpoints dans `backend/weights/` :
+   - `effb0_faces.pt` (image) — déjà présent
+   - `efficientnet_b0_best.pt` et `resnet50_best.pt` (vidéo) — déjà présents
+   - `best_audio_model.pth` (audio) — généré par `audio/01_exploration_audio_deepfake.py` (à placer dans `backend/weights/`)
+3. Lance le serveur FastAPI :
+   ```powershell
+   cd backend
+   .\.venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 8000
+   ```
+4. Dans l'app mobile/web, bascule sur l'onglet **Serveur (API)** et renseigne l'URL (`http://localhost:8000` sur web, IP LAN ou URL distante sur téléphone).
 
-```powershell
-cd backend
-.\.venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 8000
-```
-
-Puis dans l'app, bascule sur l'onglet **Serveur (API)** et saisis l'URL du serveur (`http://localhost:8000` sur web, IP LAN ou URL distante sur téléphone).
+> **Formats audio :** `WAV`, `MP3`, `OGG`, `OPUS` et `FLAC` sont décodés nativement via `soundfile`. Pour `M4A` / `AAC`, installez `ffmpeg` sur le serveur.
 
 ---
 
-## 3. Ré-exporter un nouveau modèle `.pt` vers ONNX
+## 3. Ré-exporter le modèle image `.pt` vers ONNX
 
 ```powershell
 cd backend

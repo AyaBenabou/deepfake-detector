@@ -26,9 +26,13 @@ export default function App() {
       const active = Object.entries(data.models || {})
         .filter(([, ready]) => ready)
         .map(([name]) => name);
+      const inactive = Object.entries(data.models || {})
+        .filter(([, ready]) => !ready)
+        .map(([name]) => name);
+      const suffix = inactive.length ? ` · poids manquants : ${inactive.join(", ")}` : "";
       setServerStatus({
         ok: true,
-        message: `Connecté · modèles actifs : ${active.join(", ") || "aucun"}`,
+        message: `Connecté · actifs : ${active.join(", ") || "aucun"}${suffix}`,
       });
     } catch (e) {
       setServerStatus({ ok: false, message: `Injoignable : ${e.message}` });
@@ -81,9 +85,11 @@ export default function App() {
 
         <MediaPicker
           file={file}
+          mode={mode}
           loading={loading}
           onPick={pickFile}
           onAnalyze={runAnalysis}
+          onSwitchToServer={() => { setMode("server"); setError(null); setResult(null); }}
         />
 
         {error && <Text style={styles.error}>{error}</Text>}

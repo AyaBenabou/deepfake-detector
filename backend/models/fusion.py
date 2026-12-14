@@ -31,10 +31,17 @@ def build_response(
     segments: list[dict] | None = None,
     fiabilite: str = "moyenne",
     stub: bool = False,
+    *,
+    duration_seconds: float | None = None,
+    sampled_frames: int | None = None,
+    models: dict[str, float] | None = None,
+    device: str | None = None,
+    elapsed_seconds: float | None = None,
+    filename: str | None = None,
 ) -> dict:
     """Construit la réponse JSON standard renvoyée par l'API stateless."""
     score = max(0.0, min(1.0, float(score)))
-    return {
+    response = {
         "modalite": modalite,
         "score": round(score, 4),
         "verdict": verdict_from_score(score),
@@ -45,3 +52,16 @@ def build_response(
         "explication": explication,
         "stub": stub,
     }
+    if duration_seconds is not None:
+        response["duration_seconds"] = round(float(duration_seconds), 2)
+    if sampled_frames is not None:
+        response["sampled_frames"] = int(sampled_frames)
+    if models is not None:
+        response["models"] = {k: round(float(v), 4) for k, v in models.items()}
+    if device is not None:
+        response["device"] = str(device)
+    if elapsed_seconds is not None:
+        response["elapsed_seconds"] = round(float(elapsed_seconds), 3)
+    if filename is not None:
+        response["filename"] = filename
+    return response

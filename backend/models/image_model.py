@@ -46,6 +46,16 @@ def is_ready() -> bool:
     return WEIGHTS.exists()
 
 
+def model_status() -> list[dict]:
+    return [
+        {
+            "name": "EfficientNet-B0-Faces",
+            "available": WEIGHTS.exists(),
+            "file": WEIGHTS.name,
+        }
+    ]
+
+
 def _get_model():
     global _model, _device
     if _model is None:
@@ -95,7 +105,7 @@ def _build_explanation(score: float, fiabilite: str) -> str:
     return base + note + " Estimation probabiliste, pas une preuve absolue."
 
 
-def analyze(data: bytes) -> dict:
+def analyze(data: bytes, filename: str | None = None) -> dict:
     try:
         img = Image.open(io.BytesIO(data))
         img = ImageOps.exif_transpose(img).convert("RGB")
@@ -125,4 +135,7 @@ def analyze(data: bytes) -> dict:
         heatmap=base64.b64encode(buf.getvalue()).decode(),
         explication=_build_explanation(score, fiabilite),
         stub=False,
+        models={"EfficientNet-B0-Faces": score},
+        device=str(device),
+        filename=filename,
     )

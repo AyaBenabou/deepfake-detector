@@ -8,8 +8,8 @@ const EXT = {
   audio: ["mp3", "wav", "m4a", "opus", "ogg", "amr", "aac", "flac"],
 };
 
-function detectModality(file) {
-  const mime = (file?.mimeType || "").split("/")[0];
+export function detectModality(file) {
+  const mime = (file?.mimeType || "").split("/")[0].toLowerCase();
   if (mime === "image" || mime === "video" || mime === "audio") return mime;
   const ext = (file?.name || "").split(".").pop()?.toLowerCase();
   for (const [mod, list] of Object.entries(EXT)) {
@@ -25,13 +25,18 @@ export async function analyzeLocally(file) {
     return runImageModel(file);
   }
 
+  const modelDesc =
+    modality === "video"
+      ? "EfficientNet-B0 + ResNet50 (16 frames)"
+      : "ResNet-18 Log-Mel (16 kHz)";
+
   return buildLocalResult({
     modalite: modality,
     score: 0.5,
     fiabilite: "faible",
     heatmap: null,
     segments: [],
-    explication: `Modèle local ${modality} non encore embarqué (stub).`,
+    explication: `L'analyse ${modality} (${modelDesc}) s'exécute via le mode Serveur (API). Basculez sur l'onglet « Serveur (API) » pour lancer la détection réelle.`,
     stub: true,
   });
 }

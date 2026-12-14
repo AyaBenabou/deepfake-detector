@@ -9,3 +9,6 @@ timm
 grad-cam
 onnx
 onnxruntime
+opencv-python-headless
+librosa
+soundfile

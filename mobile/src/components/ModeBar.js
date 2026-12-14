@@ -26,7 +26,7 @@ export default function ModeBar({ mode, onChangeMode, apiUrl, onChangeUrl, statu
 
       {mode === "local" ? (
         <Text style={styles.localNote}>
-          Inférence 100 % locale (ONNX) · hors-ligne, aucune donnée envoyée.
+          Image : 100 % local (ONNX hors-ligne) · Vidéo &amp; Audio : utilisez Serveur (API).
         </Text>
       ) : (
         <View style={styles.serverBox}>

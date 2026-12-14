@@ -22,6 +22,13 @@ export default function ResultCard({ result }) {
       : `data:image/png;base64,${result.heatmap}`
     : null;
 
+  const modelEntries = result.models ? Object.entries(result.models) : [];
+  const extraMeta = [
+    result.duration_seconds != null ? `Durée : ${result.duration_seconds}s` : null,
+    result.sampled_frames != null ? `${result.sampled_frames} images` : null,
+    result.elapsed_seconds != null ? `${result.elapsed_seconds}s d'analyse` : null,
+  ].filter(Boolean);
+
   return (
     <View style={styles.card}>
       <View style={styles.header}>
@@ -40,9 +47,13 @@ export default function ResultCard({ result }) {
         {result.execution ? ` · Mode : ${result.execution}` : ""}
       </Text>
 
+      {extraMeta.length > 0 && (
+        <Text style={styles.subMeta}>{extraMeta.join(" · ")}</Text>
+      )}
+
       {result.stub && (
         <Text style={styles.stub}>
-          Mode démonstration : le modèle {result.modalite} n'est pas encore branché.
+          Mode local : utilisez l&apos;onglet Serveur (API) pour analyser la vidéo et l&apos;audio.
         </Text>
       )}
 
@@ -50,9 +61,21 @@ export default function ResultCard({ result }) {
         <Text style={styles.explanation}>{result.explication}</Text>
       )}
 
+      {modelEntries.length > 0 && (
+        <View style={styles.visualBox}>
+          <Text style={styles.visualTitle}>Détail par modèle</Text>
+          {modelEntries.map(([name, val]) => (
+            <View key={name} style={styles.modelRow}>
+              <Text style={styles.modelName}>{name}</Text>
+              <Text style={styles.modelScore}>{Math.round(val * 100)} %</Text>
+            </View>
+          ))}
+        </View>
+      )}
+
       {heatmapUri && (
         <View style={styles.visualBox}>
-          <Text style={styles.visualTitle}>Image d'analyse (zones influentes)</Text>
+          <Text style={styles.visualTitle}>Image d&apos;analyse (zones influentes)</Text>
           <Image
             style={styles.heatmap}
             resizeMode="contain"
@@ -64,11 +87,15 @@ export default function ResultCard({ result }) {
       {result.segments?.length > 0 && (
         <View style={styles.visualBox}>
           <Text style={styles.visualTitle}>Segments suspects</Text>
-          {result.segments.map((seg, idx) => (
-            <Text key={idx} style={styles.segment}>
-              {seg.debut}s – {seg.fin}s : {Math.round(seg.score * 100)} %
-            </Text>
-          ))}
+          {result.segments.map((seg, idx) => {
+            const start = seg.debut ?? seg.t_debut ?? 0;
+            const end = seg.fin ?? seg.t_fin ?? 0;
+            return (
+              <Text key={idx} style={styles.segment}>
+                {Number(start).toFixed(1)}s – {Number(end).toFixed(1)}s : {Math.round(seg.score * 100)} %
+              </Text>
+            );
+          })}
         </View>
       )}
     </View>
@@ -101,6 +128,7 @@ const styles = StyleSheet.create({
   },
   barFill: { height: "100%", borderRadius: 4 },
   meta: { fontSize: 13, color: "#475569" },
+  subMeta: { fontSize: 12, color: "#64748b", marginTop: -4 },
   stub: {
     fontSize: 12,
     color: "#92400e",
@@ -111,6 +139,18 @@ const styles = StyleSheet.create({
   explanation: { fontSize: 14, lineHeight: 20, color: "#1e293b" },
   visualBox: { marginTop: 4, gap: 6 },
   visualTitle: { fontSize: 13, fontWeight: "600", color: "#334155" },
+  modelRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: "#e2e8f0",
+  },
+  modelName: { fontSize: 13, color: "#334155" },
+  modelScore: { fontSize: 13, fontWeight: "700", color: "#0f172a" },
   heatmap: {
     width: "100%",
     height: 260,
