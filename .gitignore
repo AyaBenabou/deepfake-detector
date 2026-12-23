@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+backend/.venv/
+.venv/
+
+# Node / Expo
+mobile/node_modules/
+mobile/.expo/
+mobile/dist/
+mobile/public/ort/
+mobile/android/
+mobile/ios/
+
+# OS
+.DS_Store
+Thumbs.db
