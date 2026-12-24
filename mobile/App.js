@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { SafeAreaView, ScrollView, StyleSheet, Text } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import * as DocumentPicker from "expo-document-picker";
@@ -12,7 +12,7 @@ import ResultCard from "./src/components/ResultCard";
 
 export default function App() {
   const [mode, setMode] = useState(DEFAULT_MODE);
-  const [apiUrl, setApiUrl] = useState(DEFAULT_API_URL);
+  const apiUrl = DEFAULT_API_URL;
   const [serverStatus, setServerStatus] = useState(null);
   const [file, setFile] = useState(null);
   const [result, setResult] = useState(null);
@@ -38,6 +38,12 @@ export default function App() {
       setServerStatus({ ok: false, message: `Injoignable : ${e.message}` });
     }
   };
+
+  useEffect(() => {
+    if (mode === "server") {
+      testServer();
+    }
+  }, [mode]);
 
   const pickFile = async () => {
     const res = await DocumentPicker.getDocumentAsync({
@@ -78,7 +84,6 @@ export default function App() {
           mode={mode}
           onChangeMode={(m) => { setMode(m); setError(null); }}
           apiUrl={apiUrl}
-          onChangeUrl={(url) => { setApiUrl(url); setServerStatus(null); }}
           status={serverStatus}
           onTest={testServer}
         />

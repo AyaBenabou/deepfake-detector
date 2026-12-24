@@ -75,12 +75,56 @@ export default function ResultCard({ result }) {
 
       {heatmapUri && (
         <View style={styles.visualBox}>
-          <Text style={styles.visualTitle}>Image d&apos;analyse (zones influentes)</Text>
+          <Text style={styles.visualTitle}>
+            Image d&apos;analyse ({result.forensics?.heatmap_method || "zones influentes"})
+          </Text>
           <Image
             style={styles.heatmap}
             resizeMode="contain"
             source={{ uri: heatmapUri }}
           />
+          <Text style={styles.legend}>
+            {result.verdict === "reel"
+              ? "Carte calme : aucune région n'a déclenché de foyer suspect significatif."
+              : "Zones rouges / entourées en blanc : régions ayant le plus poussé le classifieur vers « généré »."}
+          </Text>
+        </View>
+      )}
+
+      {result.forensics && (
+        <View style={styles.visualBox}>
+          <Text style={styles.visualTitle}>Indices forensiques (Serveur)</Text>
+          <View style={styles.forensicCard}>
+            {result.forensics.views && (
+              <Text style={styles.forensicLine}>
+                Vues : globale {Math.round((result.forensics.views.global ?? 0) * 100)} %
+                {result.forensics.views.center != null
+                  ? ` · zoom central ${Math.round(result.forensics.views.center * 100)} %`
+                  : ""}
+              </Text>
+            )}
+            <Text style={styles.forensicLine}>
+              {result.verdict === "reel"
+                ? "Zones suspectes : aucune zone suspecte significative"
+                : `Foyers chauds : ${
+                    result.forensics.hot_regions?.length
+                      ? result.forensics.hot_regions.join(", ")
+                      : "activation diffuse"
+                  } (${result.forensics.active_surface_pct ?? 0} % actif, pic ${result.forensics.peak_activation ?? 0})`}
+            </Text>
+            <Text style={styles.forensicLine}>
+              Signal image : netteté (Laplacien) {result.forensics.lap_var_global ?? "—"} · hautes fréquences (FFT){" "}
+              {result.forensics.fft_hf_ratio ?? "—"}
+            </Text>
+            <Text style={styles.forensicLine}>
+              Métadonnées :{" "}
+              {result.forensics.metadata?.ai_markers?.length
+                ? `marqueurs IA (${result.forensics.metadata.ai_markers.join(", ")})`
+                : result.forensics.metadata?.has_camera_exif
+                  ? `EXIF caméra (${[result.forensics.metadata.camera_exif?.Make, result.forensics.metadata.camera_exif?.Model].filter(Boolean).join(" ") || "présent"})`
+                  : "aucun EXIF caméra ni C2PA"}
+            </Text>
+          </View>
         </View>
       )}
 
@@ -157,5 +201,15 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: "#0f172a",
   },
+  legend: { fontSize: 11, color: "#64748b", fontStyle: "italic" },
+  forensicCard: {
+    padding: 10,
+    borderRadius: 8,
+    backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: "#e2e8f0",
+    gap: 4,
+  },
+  forensicLine: { fontSize: 12, lineHeight: 17, color: "#334155" },
   segment: { fontSize: 13, color: "#334155" },
 });

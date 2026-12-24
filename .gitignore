@@ -15,3 +15,6 @@ mobile/ios/
 # OS
 .DS_Store
 Thumbs.db
+
+# Poids serveur volumineux (>100 Mo, hors GitHub)
+backend/weights/server_dinov2_l_merged.pt

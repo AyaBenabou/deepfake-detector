@@ -46,3 +46,9 @@ if (fs.existsSync(ortPkgPath) && fs.existsSync(ortGradlePath)) {
     console.log(`[postinstall] onnxruntime-react-native patché (version ${version} + exclude libreactnative.so)`);
   }
 }
+
+// 3. Auto-détection de l'IP LAN pour le fallback APK standalone
+const detectIpScript = path.join(__dirname, "detect-ip.js");
+if (fs.existsSync(detectIpScript)) {
+  require(detectIpScript);
+}
