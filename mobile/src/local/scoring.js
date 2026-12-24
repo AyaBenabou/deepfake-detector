@@ -35,7 +35,7 @@ export function softmaxFake(logits) {
   return ea / (ea + eb);
 }
 
-export function explainImageLocal(score, fiabilite) {
+export function explainImageLocal(score, fiabilite, hasHeatmap = false) {
   const verdict = verdictFromScore(score);
   const pct = Math.round(score * 100);
   let base;
@@ -47,8 +47,9 @@ export function explainImageLocal(score, fiabilite) {
     base = `Résultat incertain (${pct} %) : vérifiez la source du média.`;
   }
 
-  let note =
-    " Analyse exécutée en local sur cet appareil (EfficientNet-B0 ONNX). La carte CAM surligne les zones influentes.";
+  let note = hasHeatmap
+    ? " Analyse exécutée en local sur cet appareil (modèle ONNX). La carte CAM surligne les zones influentes."
+    : " Analyse exécutée en local sur cet appareil (modèle ONNX rapide). Passez en mode Serveur pour la carte de chaleur et l'analyse détaillée.";
   if (fiabilite === "faible") {
     note += " Attention : résolution faible, fiabilité réduite.";
   }

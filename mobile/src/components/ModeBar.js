@@ -1,7 +1,7 @@
 import React from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
-export default function ModeBar({ mode, onChangeMode, apiUrl, onChangeUrl, status, onTest }) {
+export default function ModeBar({ mode, onChangeMode, apiUrl, status, onTest }) {
   return (
     <View style={styles.box}>
       <View style={styles.switchRow}>
@@ -26,19 +26,14 @@ export default function ModeBar({ mode, onChangeMode, apiUrl, onChangeUrl, statu
 
       {mode === "local" ? (
         <Text style={styles.localNote}>
-          Image : 100 % local (ONNX hors-ligne) · Vidéo &amp; Audio : utilisez Serveur (API).
+          Image : 100 % local (ONNX hors-ligne) · Vidéo, Audio &amp; explication détaillée : Serveur (API).
         </Text>
       ) : (
         <View style={styles.serverBox}>
-          <View style={styles.inputRow}>
-            <TextInput
-              style={styles.input}
-              value={apiUrl}
-              onChangeText={onChangeUrl}
-              placeholder="https://mon-serveur-api.com"
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
+          <View style={styles.infoRow}>
+            <Text style={styles.urlLabel} numberOfLines={1}>
+              Backend auto : <Text style={styles.urlValue}>{apiUrl}</Text>
+            </Text>
             <Pressable style={styles.testBtn} onPress={onTest}>
               <Text style={styles.testBtnText}>Tester</Text>
             </Pressable>
@@ -82,24 +77,17 @@ const styles = StyleSheet.create({
   tabTextActive: { color: "#fff" },
   localNote: { fontSize: 12, color: "#15803d" },
   serverBox: { gap: 8 },
-  inputRow: { flexDirection: "row", gap: 8 },
-  input: {
-    flex: 1,
-    backgroundColor: "#fff",
-    borderWidth: 1,
-    borderColor: "#cbd5e1",
-    borderRadius: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    fontSize: 13,
-  },
+  infoRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  urlLabel: { flex: 1, fontSize: 12, color: "#475569" },
+  urlValue: { fontWeight: "700", color: "#0f172a" },
   testBtn: {
     backgroundColor: "#0f172a",
     borderRadius: 6,
     paddingHorizontal: 12,
+    paddingVertical: 7,
     justifyContent: "center",
   },
-  testBtnText: { color: "#fff", fontWeight: "600", fontSize: 13 },
+  testBtnText: { color: "#fff", fontWeight: "600", fontSize: 12 },
   status: { fontSize: 12 },
   ok: { color: "#15803d" },
   ko: { color: "#b91c1c" },

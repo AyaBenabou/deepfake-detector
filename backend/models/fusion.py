@@ -38,6 +38,7 @@ def build_response(
     device: str | None = None,
     elapsed_seconds: float | None = None,
     filename: str | None = None,
+    forensics: dict | None = None,
 ) -> dict:
     """Construit la réponse JSON standard renvoyée par l'API stateless."""
     score = max(0.0, min(1.0, float(score)))
@@ -64,4 +65,6 @@ def build_response(
         response["elapsed_seconds"] = round(float(elapsed_seconds), 3)
     if filename is not None:
         response["filename"] = filename
+    if forensics is not None:
+        response["forensics"] = forensics
     return response

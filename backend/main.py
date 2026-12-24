@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import socket
 import time
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
@@ -25,6 +26,21 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+
+def _detect_lan_ip() -> str:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("1.1.1.1", 80))
+            return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+
+
+@app.on_event("startup")
+def _log_startup_url():
+    ip = _detect_lan_ip()
+    print(f"[SynthScan API] Backend LAN auto-détecté : http://{ip}:8000 (local : http://localhost:8000)")
 
 MODELS = {
     "image": image_model,

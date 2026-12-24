@@ -3,12 +3,12 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "start": "expo start",
-    "android": "expo run:android",
-    "web": "expo start --web",
+    "start": "node scripts/detect-ip.js && expo start",
+    "android": "node scripts/detect-ip.js && expo run:android",
+    "web": "node scripts/detect-ip.js && expo start --web",
     "test": "node scripts/test-local.js",
     "postinstall": "node scripts/postinstall.js",
-    "ios": "expo run:ios"
+    "ios": "node scripts/detect-ip.js && expo run:ios"
   },
   "dependencies": {
     "@expo/metro-runtime": "~4.0.1",

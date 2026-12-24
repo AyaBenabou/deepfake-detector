@@ -17,7 +17,7 @@ import {
   softmaxFake,
 } from "./scoring";
 
-const MODEL_ASSET = require("../../assets/models/effb0_faces.onnx");
+const MODEL_ASSET = require("../../assets/models/mobile_detector_int8.onnx");
 
 let ortModule = null;
 let sessionPromise = null;
@@ -76,16 +76,19 @@ export async function runImageModel(file) {
   const outputs = await session.run({ input });
 
   const score = softmaxFake(outputs.logits.data);
-  const camNorm = normalizeCam(outputs.cam.data);
-  const blended = blendCamOnRgba(rgba, camNorm, 7, 0.45);
-  const encoded = jpeg.encode({ data: blended, width: IMG_SIZE, height: IMG_SIZE }, 90);
-  const heatmap = `data:image/jpeg;base64,${Buffer.from(encoded.data).toString("base64")}`;
+  let heatmap = null;
+  if (outputs.cam?.data) {
+    const camNorm = normalizeCam(outputs.cam.data);
+    const blended = blendCamOnRgba(rgba, camNorm, 7, 0.45);
+    const encoded = jpeg.encode({ data: blended, width: IMG_SIZE, height: IMG_SIZE }, 90);
+    heatmap = `data:image/jpeg;base64,${Buffer.from(encoded.data).toString("base64")}`;
+  }
 
   return buildLocalResult({
     modalite: "image",
     score,
     fiabilite,
     heatmap,
-    explication: explainImageLocal(score, fiabilite),
+    explication: explainImageLocal(score, fiabilite, Boolean(heatmap)),
   });
 }

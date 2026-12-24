@@ -1,6 +1,6 @@
 /**
  * Test automatisé du pipeline local (simulation stricte d'environnement Hermes sans Buffer/window/process
- * + inférence réelle sur assets/models/effb0_faces.onnx + vérification des modules natifs).
+ * + inférence réelle sur assets/models/mobile_detector_int8.onnx + vérification des modules natifs).
  */
 const assert = require("assert");
 const fs = require("fs");
@@ -112,7 +112,7 @@ assert.strictEqual(decodedRgba.length, 224 * 224 * 4);
 assert(reencodedBase64.length > 500, "JPEG réencodé vide");
 console.log("[2/4] Simulation stricte Hermes (sans Buffer/process/window) OK.");
 
-// 4. Exécuter le vrai modèle effb0_faces.onnx + preprocess.js + scoring.js + blendCamOnRgba + jpeg.encode
+// 4. Exécuter le vrai modèle mobile_detector_int8.onnx + preprocess.js + scoring.js + blendCamOnRgba + jpeg.encode
 (async () => {
   const { IMG_SIZE, rgbaToNchwFloat32, normalizeCam, blendCamOnRgba } = await import(
     "file://" + path.join(ROOT, "src", "local", "preprocess.js").replace(/\\/g, "/")
@@ -121,48 +121,58 @@ console.log("[2/4] Simulation stricte Hermes (sans Buffer/process/window) OK.");
     "file://" + path.join(ROOT, "src", "local", "scoring.js").replace(/\\/g, "/")
   );
 
-  const modelPath = path.join(ROOT, "assets", "models", "effb0_faces.onnx");
+  const modelPath = path.join(ROOT, "assets", "models", "mobile_detector_int8.onnx");
   assert(fs.existsSync(modelPath), "Modèle ONNX introuvable");
   const session = await ort.InferenceSession.create(fs.readFileSync(modelPath), {
     executionProviders: ["wasm"],
   });
 
   const input = new ort.Tensor("float32", rgbaToNchwFloat32(decodedRgba), [1, 3, IMG_SIZE, IMG_SIZE]);
+  const t0 = Date.now();
   const outputs = await session.run({ input });
+  const inferMs = Date.now() - t0;
 
   const score = softmaxFake(outputs.logits.data);
-  const camNorm = normalizeCam(outputs.cam.data);
-  const blended = blendCamOnRgba(decodedRgba, camNorm, 7, 0.45);
   const fiabilite = fiabiliteFromDims(224, 224);
 
-  // Encodage final de la heatmap dans la sandbox Hermes (comme engine.native.js ligne 80-81)
-  const heatmapDataUri = runInHermesVm(
-    `const { Buffer } = require("buffer");
-     if (typeof globalThis.Buffer === "undefined") globalThis.Buffer = Buffer;
-     const jpeg = require("jpeg-js");
-     const encoded = jpeg.encode({ data: BLENDED, width: 224, height: 224 }, 90);
-     return "data:image/jpeg;base64," + Buffer.from(encoded.data).toString("base64");`,
-    { BLENDED: blended }
-  );
+  let heatmapDataUri = null;
+  if (outputs.cam?.data) {
+    const camNorm = normalizeCam(outputs.cam.data);
+    const blended = blendCamOnRgba(decodedRgba, camNorm, 7, 0.45);
+    // Encodage final de la heatmap dans la sandbox Hermes (comme engine.native.js)
+    heatmapDataUri = runInHermesVm(
+      `const { Buffer } = require("buffer");
+       if (typeof globalThis.Buffer === "undefined") globalThis.Buffer = Buffer;
+       const jpeg = require("jpeg-js");
+       const encoded = jpeg.encode({ data: BLENDED, width: 224, height: 224 }, 90);
+       return "data:image/jpeg;base64," + Buffer.from(encoded.data).toString("base64");`,
+      { BLENDED: blended }
+    );
+  }
 
   const result = buildLocalResult({
     modalite: "image",
     score,
     fiabilite,
     heatmap: heatmapDataUri,
-    explication: explainImageLocal(score, fiabilite),
+    explication: explainImageLocal(score, fiabilite, Boolean(heatmapDataUri)),
   });
 
   assert.strictEqual(result.modalite, "image");
   assert.strictEqual(result.execution, "local");
   assert(result.score >= 0 && result.score <= 1);
-  assert(result.heatmap.startsWith("data:image/jpeg;base64,"));
 
-  // Vérifier que la heatmap produite est bien un JPEG 224x224 décodable
-  const check = jpegHost.decode(Buffer.from(result.heatmap.split(",")[1], "base64"));
-  assert.strictEqual(check.width, 224);
-  assert.strictEqual(check.height, 224);
-  console.log(`[3/4] Inférence ONNX + heatmap JPEG 224x224 OK (score=${result.score}, verdict=${result.verdict}).`);
+  if (heatmapDataUri) {
+    assert(result.heatmap.startsWith("data:image/jpeg;base64,"));
+    // Vérifier que la heatmap produite est bien un JPEG 224x224 décodable
+    const check = jpegHost.decode(Buffer.from(result.heatmap.split(",")[1], "base64"));
+    assert.strictEqual(check.width, 224);
+    assert.strictEqual(check.height, 224);
+    console.log(`[3/4] Inférence ONNX + heatmap JPEG 224x224 OK (score=${result.score}, verdict=${result.verdict}, ${inferMs} ms).`);
+  } else {
+    assert.strictEqual(result.heatmap, null);
+    console.log(`[3/4] Inférence ONNX (sans CAM) OK (score=${result.score}, verdict=${result.verdict}, ${inferMs} ms).`);
+  }
 
   // Vérifier que engine.native.js importe bien polyfill.native en premier
   const nativeSrc = fs.readFileSync(path.join(ROOT, "src", "local", "engine.native.js"), "utf8");
