@@ -17,12 +17,15 @@ from pathlib import Path
 import threading
 from typing import Any
 
+import cv2
 import librosa
 import numpy as np
 import soundfile as sf
 import torch
 from torch import nn
 from torchvision import models
+
+from services.attribution import build_check, overlay, supporting_cells
 
 
 MODEL_DIR = Path(__file__).resolve().parent.parent / "models"
@@ -34,6 +37,7 @@ MAX_SAMPLES = TARGET_SR * DURATION_SEC  # 64 000 samples
 N_FFT = 1024
 HOP_LENGTH = 512
 N_MELS = 128
+SLICES = 8  # parts of a window hidden in turn: 0.5 s each, or 16 mel bands each
 
 INFERENCE_LOCK = threading.Lock()
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -240,13 +244,92 @@ def _build_explanation(score: float, segments: list[dict[str, float]]) -> str:
         if suspects:
             peak = max(suspects, key=lambda s: s["score"])
             return (
-                f"Anomalies spectrales caractéristiques d'une voix synthétique détectées "
-                f"(pic à {peak['score'] * 100:.1f}% entre {peak['t_debut']:.1f}s et {peak['t_fin']:.1f}s)."
+                f"{len(suspects)} fenêtre(s) sur {len(segments)} dépassent le seuil IA, "
+                f"avec un maximum de {peak['score'] * 100:.1f}% entre {peak['t_debut']:.1f}s et {peak['t_fin']:.1f}s."
             )
-        return "Le spectrogramme Log-Mel présente des indices de génération par IA."
+        return "La moyenne des fenêtres analysées dépasse le seuil IA."
     if score <= REAL_THRESHOLD:
-        return "Aucune anomalie significative détectée sur le spectrogramme Log-Mel."
-    return "Résultat intermédiaire : certains indices spectraux sont ambigus, vérification humaine conseillée."
+        return f"{len(suspects)} fenêtre(s) sur {len(segments)} dépassent le seuil IA ; la moyenne reste sous le seuil réel."
+    return "La moyenne des fenêtres se situe entre les deux seuils : vérification humaine conseillée."
+
+
+def _band_edges_hz(bands: int) -> list[float]:
+    """Frequency limits (Hz) of ``bands`` equal slices of the HTK mel axis."""
+    top_mel = 2595.0 * np.log10(1.0 + (TARGET_SR / 2.0) / 700.0)
+    return [float(700.0 * (10.0 ** (top_mel * i / bands / 2595.0) - 1.0)) for i in range(bands + 1)]
+
+
+def _window_logits(model: AudioDeepfakeDetector, specs: torch.Tensor) -> torch.Tensor:
+    with torch.inference_mode():
+        return model(specs.to(DEVICE)).reshape(-1).cpu()
+
+
+def _slice_influence(model: AudioDeepfakeDetector, spec: torch.Tensor, logit: float, axis: int) -> np.ndarray:
+    """Drop of the logit when each of the ``SLICES`` parts of ``axis`` is hidden.
+
+    A hidden part is set to 0, the mean level of a normalized spectrogram.
+    """
+    hidden = []
+    for part in torch.arange(spec.shape[axis]).tensor_split(SLICES):
+        copy = spec.clone()
+        copy.index_fill_(axis, part, 0.0)
+        hidden.append(copy)
+    return logit - _window_logits(model, torch.stack(hidden)).numpy()
+
+
+def _explain_window(
+    model: AudioDeepfakeDetector, spec: torch.Tensor, logit: float, window: dict[str, float], towards_ai: bool
+) -> dict[str, Any]:
+    """Influence of every half second and of every frequency band of one 4 s window.
+
+    Occlusion of whole slices is used rather than Grad-CAM: on real recordings, the regions
+    designated by Grad-CAM weighed no more than random ones, whereas these slices do.
+    """
+    by_time = _slice_influence(model, spec, logit, axis=2)
+    by_band = _slice_influence(model, spec, logit, axis=1)
+
+    start = window["t_debut"]
+    step = DURATION_SEC / SLICES
+    # Windows shorter than 4 s are completed with silence, which the model also reads.
+    padding = [start + i * step >= window["t_fin"] for i in range(SLICES)]
+
+    cells = supporting_cells(by_time, towards_ai)
+    masked = spec.clone()
+    for hide, part in zip(cells, torch.arange(spec.shape[2]).tensor_split(SLICES)):
+        if hide:
+            masked.index_fill_(2, part, 0.0)
+    score_after = float(torch.sigmoid(_window_logits(model, masked.unsqueeze(0)))[0])
+
+    levels = spec[0].numpy()
+    low, high = np.percentile(levels, (2, 99.5))
+    gray = (np.clip((levels - low) / max(high - low, 1e-6), 0, 1) * 255).astype(np.uint8)
+    # Low frequencies at the bottom, as in a usual spectrogram.
+    picture = cv2.resize(np.flipud(gray), (480, 240), interpolation=cv2.INTER_LINEAR)
+    picture = np.repeat(picture[..., None], 3, axis=2)
+
+    edges = _band_edges_hz(SLICES)
+    return {
+        "method": "occlusion",
+        "unit": "log-odds",
+        "window": window,
+        "heatmaps": [
+            {"image": overlay(picture, by_time[None, :], float(np.abs(by_time).max())), "width": 480, "height": 240}
+        ],
+        "times": [
+            {
+                "t_debut": round(start + i * step, 2),
+                "t_fin": round(start + (i + 1) * step, 2),
+                "contribution": round(float(value), 4),
+                "padding": padding[i],
+            }
+            for i, value in enumerate(by_time)
+        ],
+        "bands": [
+            {"hz_min": round(edges[i]), "hz_max": round(edges[i + 1]), "contribution": round(float(value), 4)}
+            for i, value in enumerate(by_band)
+        ],
+        "check": build_check(window["score"], score_after, cells, towards_ai),
+    }
 
 
 def predict_audio(audio_path: str | Path) -> dict[str, Any]:
@@ -259,18 +342,19 @@ def predict_audio(audio_path: str | Path) -> dict[str, Any]:
     specs = torch.stack([_waveform_to_log_mel(chunk) for _, _, chunk in windows])
 
     with INFERENCE_LOCK:
-        with torch.inference_mode():
-            logits = model(specs.to(DEVICE))
-            probs = torch.sigmoid(logits).cpu().tolist()
-
-    if isinstance(probs, float):
-        probs = [probs]
+        logits = _window_logits(model, specs)
+    probs = torch.sigmoid(logits).tolist()
 
     all_segments = [
         {"t_debut": t_start, "t_fin": t_end, "score": round(float(prob), 4)}
         for (t_start, t_end, _), prob in zip(windows, probs)
     ]
     fake_probability = float(sum(probs) / len(probs))
+    towards_ai = fake_probability >= 0.5
+    # The window weighing most in favour of the result.
+    key = probs.index(max(probs) if towards_ai else min(probs))
+    with INFERENCE_LOCK:
+        explanation = _explain_window(model, specs[key], float(logits[key]), all_segments[key], towards_ai)
     suspect_segments = [seg for seg in all_segments if seg["score"] >= 0.5]
 
     return {
@@ -280,6 +364,7 @@ def predict_audio(audio_path: str | Path) -> dict[str, Any]:
         "segments_suspects": suspect_segments,
         "segments": all_segments,
         "explication": _build_explanation(fake_probability, all_segments),
+        "explanation": explanation,
         "duration_seconds": round(duration_seconds, 2),
         "models": {"ResNet18-Audio": round(fake_probability, 4)},
         "device": str(DEVICE),

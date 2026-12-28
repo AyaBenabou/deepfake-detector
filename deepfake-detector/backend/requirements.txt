@@ -8,3 +8,8 @@ soundfile
 numpy
 opencv-python
 Pillow
+scikit-learn==1.6.1
+joblib
+onnxruntime
+openvino>=2026.4,<2027
+safetensors

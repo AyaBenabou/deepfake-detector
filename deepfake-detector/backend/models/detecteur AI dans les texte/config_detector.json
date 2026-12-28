@@ -1,6 +1,6 @@
 {
-  "seuil_ia": 0.6,
-  "seuil_humain": 0.4,
+  "seuil_ia": 0.8,
+  "seuil_humain": 0.2,
   "longueur_min_mots": 50,
   "label_0": "humain",
   "label_1": "ia"

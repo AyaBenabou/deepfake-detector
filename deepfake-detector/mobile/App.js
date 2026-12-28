@@ -1,399 +1,291 @@
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  SafeAreaView,
+  BackHandler,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
-  TouchableOpacity,
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import * as DocumentPicker from "expo-document-picker";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import {
-  DEFAULT_API_URL,
-  analyzeMedia,
-  detectMediaType,
-  fetchServerStatus,
-} from "./src/api";
+import { DEFAULT_API_URL, DETECTED_API_URL, fetchServerStatus, normalizeBaseUrl } from "./src/api";
+import { Icon } from "./src/components/Icon";
+import { ResultView } from "./src/components/ResultView";
+import { HistoryScreen } from "./src/screens/HistoryScreen";
+import { HomeScreen } from "./src/screens/HomeScreen";
+import { MediaScreen } from "./src/screens/MediaScreen";
+import { SettingsScreen } from "./src/screens/SettingsScreen";
+import { TextScreen } from "./src/screens/TextScreen";
+import { MAX_HISTORY, createEntry, loadState, saveState } from "./src/storage";
+import { colors, space } from "./src/theme";
 
-function formatFileSize(bytes) {
-  if (!bytes || bytes <= 0) return "";
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} Ko`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
+const TABS = [
+  { key: "home", label: "Accueil" },
+  { key: "text", label: "Texte" },
+  { key: "media", label: "Média" },
+  { key: "history", label: "Historique" },
+];
+
+/** Screens stay mounted when hidden, so a draft or a running analysis survives a tab change. */
+function Page({ visible, scrollRef, children }) {
+  return (
+    <ScrollView
+      ref={scrollRef}
+      style={!visible && styles.hidden}
+      contentContainerStyle={styles.page}
+      keyboardShouldPersistTaps="handled"
+    >
+      {children}
+    </ScrollView>
+  );
 }
 
-function getVerdictTheme(label) {
-  if (label === "probablement généré") {
-    return { bg: "#FEE2E2", border: "#EF4444", text: "#991B1B", bar: "#DC2626", title: "Contenu suspect (IA)" };
+function Main({ initialState }) {
+  const insets = useSafeAreaInsets();
+  const [tab, setTab] = useState("home");
+  // Page shown above the tabs: { type: "settings" } or { type: "result", entry }.
+  const [overlay, setOverlay] = useState(null);
+  const [apiUrl, setApiUrl] = useState(initialState.apiUrl || DEFAULT_API_URL);
+  const [history, setHistory] = useState(initialState.history || []);
+  const [connection, setConnection] = useState("checking");
+  const [status, setStatus] = useState(null);
+  const [connectionError, setConnectionError] = useState("");
+  const latestCheck = useRef(0);
+  const textScroll = useRef(null);
+  const mediaScroll = useRef(null);
+
+  const connect = useCallback(async (url) => {
+    const check = ++latestCheck.current;
+    setConnection("checking");
+    // The saved address stops working when the PC changes network: try the detected one as well.
+    const fallback =
+      DETECTED_API_URL && DETECTED_API_URL !== url ? fetchServerStatus(DETECTED_API_URL).catch(() => null) : null;
+    try {
+      const data = await fetchServerStatus(url);
+      if (check !== latestCheck.current) return;
+      setStatus(data);
+      setConnection("online");
+    } catch (err) {
+      const found = await fallback;
+      if (check !== latestCheck.current) return;
+      if (found) {
+        setApiUrl(DETECTED_API_URL);
+        return;
+      }
+      setStatus(null);
+      setConnectionError(err.message);
+      setConnection("offline");
+    }
+  }, []);
+
+  useEffect(() => {
+    connect(apiUrl);
+  }, [apiUrl, connect]);
+
+  const firstRender = useRef(true);
+  useEffect(() => {
+    if (firstRender.current) {
+      firstRender.current = false;
+      return;
+    }
+    saveState({ apiUrl, history });
+  }, [apiUrl, history]);
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (overlay) setOverlay(null);
+      else if (tab !== "home") setTab("home");
+      else return false;
+      return true;
+    });
+    return () => subscription.remove();
+  }, [overlay, tab]);
+
+  const addResult = useCallback((title, result) => {
+    setHistory((previous) => [createEntry(title, result), ...previous].slice(0, MAX_HISTORY));
+  }, []);
+
+  function navigate(target) {
+    if (target === "settings") {
+      setOverlay({ type: "settings" });
+      return;
+    }
+    setOverlay(null);
+    setTab(target);
   }
-  if (label === "probablement réel") {
-    return { bg: "#DCFCE7", border: "#22C55E", text: "#166534", bar: "#16A34A", title: "Contenu probablement réel" };
+
+  function handleConnect(draft) {
+    const url = normalizeBaseUrl(draft);
+    if (url === apiUrl) connect(url);
+    else setApiUrl(url);
   }
-  return { bg: "#FEF3C7", border: "#F59E0B", text: "#92400E", bar: "#D97706", title: "Résultat incertain" };
+
+  const openEntry = (entry) => setOverlay({ type: "result", entry });
+  const overlayTitle = overlay?.type === "settings" ? "Réglages" : "Résultat";
+  const shows = (key) => !overlay && tab === key;
+
+  return (
+    <KeyboardAvoidingView
+      style={[styles.app, { paddingTop: insets.top, paddingLeft: insets.left, paddingRight: insets.right }]}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+    >
+      <StatusBar style="dark" />
+      <View style={styles.header}>
+        {overlay ? (
+          <>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Retour"
+              onPress={() => setOverlay(null)}
+              style={styles.iconButton}
+            >
+              <Icon name="back" color={colors.ink} size={20} />
+            </Pressable>
+            <Text style={[styles.brand, styles.headerTitle]}>{overlayTitle}</Text>
+          </>
+        ) : (
+          <>
+            <Text style={[styles.brand, styles.headerTitle]}>DeepFake Detector</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Réglages"
+              onPress={() => navigate("settings")}
+              style={styles.iconButton}
+            >
+              <Icon name="settings" color={colors.ink} size={20} />
+            </Pressable>
+          </>
+        )}
+      </View>
+
+      <View style={styles.content}>
+        <Page visible={shows("home")}>
+          <HomeScreen
+            history={history}
+            connection={connection}
+            status={status}
+            onNavigate={navigate}
+            onOpen={openEntry}
+          />
+        </Page>
+        <Page visible={shows("text")} scrollRef={textScroll}>
+          <TextScreen
+            apiUrl={apiUrl}
+            limits={status?.text_limits}
+            onResult={addResult}
+            scrollToTop={() => textScroll.current?.scrollTo({ y: 0, animated: false })}
+          />
+        </Page>
+        <Page visible={shows("media")} scrollRef={mediaScroll}>
+          <MediaScreen
+            apiUrl={apiUrl}
+            status={status}
+            onResult={addResult}
+            scrollToTop={() => mediaScroll.current?.scrollTo({ y: 0, animated: false })}
+          />
+        </Page>
+        <Page visible={shows("history")}>
+          <HistoryScreen
+            history={history}
+            onOpen={openEntry}
+            onClear={() => setHistory([])}
+            onNavigate={navigate}
+          />
+        </Page>
+        {overlay && (
+          <Page visible>
+            {overlay.type === "settings" ? (
+              <SettingsScreen
+                key={apiUrl}
+                apiUrl={apiUrl}
+                connection={connection}
+                status={status}
+                error={connectionError}
+                onConnect={handleConnect}
+              />
+            ) : (
+              <ResultView result={overlay.entry.result} />
+            )}
+          </Page>
+        )}
+      </View>
+
+      <View style={[styles.tabBar, { paddingBottom: Math.max(insets.bottom, space.sm) }]}>
+        {TABS.map(({ key, label }) => {
+          const selected = tab === key;
+          const color = selected ? colors.accent : colors.inkMuted;
+          return (
+            <Pressable
+              key={key}
+              accessibilityRole="tab"
+              accessibilityState={{ selected }}
+              onPress={() => navigate(key)}
+              style={styles.tab}
+            >
+              <View style={[styles.tabIcon, selected && styles.tabIconSelected]}>
+                <Icon name={key} color={color} size={20} />
+              </View>
+              <Text style={[styles.tabLabel, { color }]} numberOfLines={1}>
+                {label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </KeyboardAvoidingView>
+  );
 }
 
 export default function App() {
-  const [apiUrl, setApiUrl] = useState(DEFAULT_API_URL);
-  const [showSettings, setShowSettings] = useState(false);
-  const [serverStatus, setServerStatus] = useState(null);
-  const [selectedFile, setSelectedFile] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [result, setResult] = useState(null);
-
-  async function handleCheckServer() {
-    setError("");
-    try {
-      const status = await fetchServerStatus(apiUrl);
-      setServerStatus(status);
-    } catch (err) {
-      setServerStatus(null);
-      setError(`Impossible de joindre l'API : ${err.message}`);
-    }
-  }
-
-  async function handlePickFile() {
-    setError("");
-    try {
-      const picked = await DocumentPicker.getDocumentAsync({
-        type: ["audio/*", "video/*"],
-        copyToCacheDirectory: true,
-        multiple: false,
-      });
-      if (picked.canceled || !picked.assets?.length) return;
-
-      const asset = picked.assets[0];
-      const mediaType = detectMediaType(asset.name, asset.mimeType);
-      if (mediaType === "unknown") {
-        setError("Format non supporté. Choisissez un fichier audio (WAV, MP3, OGG, M4A) ou vidéo (MP4, MOV, AVI).");
-        return;
-      }
-
-      setSelectedFile({ ...asset, mediaType });
-      setResult(null);
-    } catch (err) {
-      setError(`Erreur lors de la sélection du fichier : ${err.message}`);
-    }
-  }
-
-  async function handleAnalyze() {
-    if (!selectedFile || loading) return;
-    setError("");
-    setLoading(true);
-    try {
-      const data = await analyzeMedia(apiUrl, selectedFile);
-      setResult(data);
-    } catch (err) {
-      setError(err.message || "L'analyse a échoué.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  function handleReset() {
-    setSelectedFile(null);
-    setResult(null);
-    setError("");
-  }
-
-  const verdict = result ? getVerdictTheme(result.label) : null;
-  const fakePercent = result ? Math.round(result.score * 1000) / 10 : 0;
-
+  const [initialState, setInitialState] = useState(null);
+  useEffect(() => {
+    loadState().then(setInitialState);
+  }, []);
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <StatusBar style="dark" />
-      <ScrollView contentContainerStyle={styles.container}>
-        {/* Header */}
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.title}>DeepFake Detector</Text>
-            <Text style={styles.subtitle}>Analyse audio & vidéo par IA</Text>
-          </View>
-          <TouchableOpacity
-            style={styles.settingsButton}
-            onPress={() => setShowSettings((prev) => !prev)}
-          >
-            <Text style={styles.settingsButtonText}>{showSettings ? "Fermer" : "API"}</Text>
-          </TouchableOpacity>
+    <SafeAreaProvider>
+      {initialState ? (
+        <Main initialState={initialState} />
+      ) : (
+        <View style={styles.splash}>
+          <ActivityIndicator color={colors.accent} />
         </View>
-
-        {/* Server URL configuration (collapsible for LAN testing) */}
-        {showSettings && (
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>Adresse du serveur FastAPI</Text>
-            <Text style={styles.hint}>
-              Sur téléphone physique, utilisez l’IP locale de votre PC (ex. http://192.168.1.25:8000).
-            </Text>
-            <TextInput
-              style={styles.input}
-              value={apiUrl}
-              onChangeText={setApiUrl}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              placeholder="http://192.168.1.10:8000"
-            />
-            <TouchableOpacity style={styles.secondaryButton} onPress={handleCheckServer}>
-              <Text style={styles.secondaryButtonText}>Tester la connexion</Text>
-            </TouchableOpacity>
-            {serverStatus && (
-              <Text style={styles.statusOk}>
-                Connecté — Audio: {serverStatus.audio_ready ? "OK" : "absent"} · Vidéo:{" "}
-                {serverStatus.video_ready ? "OK" : "absent"}
-              </Text>
-            )}
-          </View>
-        )}
-
-        {/* File Picker Card */}
-        <View style={styles.card}>
-          <Text style={styles.sectionTitle}>1. Importer un fichier</Text>
-          <Text style={styles.hint}>
-            Audio (WAV, MP3, OGG, OPUS, M4A) ou Vidéo (MP4, MOV, AVI) — le modèle est sélectionné automatiquement.
-          </Text>
-
-          <TouchableOpacity
-            style={styles.secondaryButton}
-            onPress={handlePickFile}
-            disabled={loading}
-          >
-            <Text style={styles.secondaryButtonText}>
-              {selectedFile ? "Changer de fichier" : "Choisir un audio ou une vidéo"}
-            </Text>
-          </TouchableOpacity>
-
-          {selectedFile && (
-            <View style={styles.fileBox}>
-              <View style={styles.fileRow}>
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>{selectedFile.mediaType.toUpperCase()}</Text>
-                </View>
-                <Text style={styles.fileName} numberOfLines={1}>
-                  {selectedFile.name}
-                </Text>
-              </View>
-              {!!selectedFile.size && (
-                <Text style={styles.fileMeta}>{formatFileSize(selectedFile.size)}</Text>
-              )}
-            </View>
-          )}
-
-          {!!error && <Text style={styles.errorText}>{error}</Text>}
-
-          <TouchableOpacity
-            style={[
-              styles.primaryButton,
-              (!selectedFile || loading) && styles.primaryButtonDisabled,
-            ]}
-            onPress={handleAnalyze}
-            disabled={!selectedFile || loading}
-          >
-            {loading ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <Text style={styles.primaryButtonText}>Analyser</Text>
-            )}
-          </TouchableOpacity>
-        </View>
-
-        {/* Result Card */}
-        {result && verdict && (
-          <View style={styles.card}>
-            <Text style={styles.sectionTitle}>2. Résultat de l’analyse</Text>
-
-            <View
-              style={[
-                styles.verdictBanner,
-                { backgroundColor: verdict.bg, borderColor: verdict.border },
-              ]}
-            >
-              <Text style={[styles.verdictTitle, { color: verdict.text }]}>
-                {verdict.title}
-              </Text>
-              <Text style={[styles.verdictScore, { color: verdict.text }]}>
-                Probabilité IA : {fakePercent}%
-              </Text>
-              <View style={styles.progressTrack}>
-                <View
-                  style={[
-                    styles.progressFill,
-                    { width: `${Math.min(100, Math.max(0, fakePercent))}%`, backgroundColor: verdict.bar },
-                  ]}
-                />
-              </View>
-            </View>
-
-            <Text style={styles.label}>Explication</Text>
-            <Text style={styles.explanation}>{result.explication}</Text>
-
-            {Array.isArray(result.segments) && result.segments.length > 0 && (
-              <View style={styles.segmentsBlock}>
-                <Text style={styles.label}>Analyse par fenêtre temporelle (4s)</Text>
-                {result.segments.map((seg, idx) => {
-                  const pct = Math.round(seg.score * 100);
-                  const isSuspect = seg.score >= 0.5;
-                  return (
-                    <View key={`${seg.t_debut}-${idx}`} style={styles.segmentRow}>
-                      <Text style={styles.segmentTime}>
-                        {seg.t_debut.toFixed(1)}s – {seg.t_fin.toFixed(1)}s
-                      </Text>
-                      <View style={styles.segmentBarTrack}>
-                        <View
-                          style={[
-                            styles.segmentBarFill,
-                            {
-                              width: `${pct}%`,
-                              backgroundColor: isSuspect ? "#DC2626" : "#16A34A",
-                            },
-                          ]}
-                        />
-                      </View>
-                      <Text style={[styles.segmentScore, isSuspect && styles.segmentScoreSuspect]}>
-                        {pct}%
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
-            )}
-
-            <View style={styles.metaBlock}>
-              <Text style={styles.metaText}>
-                Type : {result.media_type} · Durée : {result.duration_seconds}s · Temps :{" "}
-                {result.elapsed_seconds}s
-              </Text>
-              {result.models && (
-                <Text style={styles.metaText}>
-                  Modèle(s) : {Object.keys(result.models).join(", ")}
-                </Text>
-              )}
-            </View>
-
-            <TouchableOpacity style={styles.secondaryButton} onPress={handleReset}>
-              <Text style={styles.secondaryButtonText}>Nouvelle analyse</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-      </ScrollView>
-    </SafeAreaView>
+      )}
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: "#F1F5F9" },
-  container: { padding: 20, gap: 16 },
-  header: {
+  app: { flex: 1, backgroundColor: colors.canvas },
+  splash: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.canvas },
+  hidden: { display: "none" },
+  header: { flexDirection: "row", alignItems: "center", minHeight: 56, paddingHorizontal: space.lg, gap: space.sm },
+  headerTitle: { flex: 1 },
+  brand: { fontSize: 17, fontWeight: "700", color: colors.ink },
+  iconButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  content: { flex: 1 },
+  page: {
+    width: "100%",
+    maxWidth: 640,
+    alignSelf: "center",
+    paddingHorizontal: space.lg,
+    paddingTop: space.sm,
+    paddingBottom: space.xxl,
+    gap: space.lg,
+  },
+  tabBar: {
     flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginTop: 8,
-  },
-  title: { fontSize: 24, fontWeight: "700", color: "#0F172A" },
-  subtitle: { fontSize: 14, color: "#475569", marginTop: 2 },
-  settingsButton: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: "#E2E8F0",
-  },
-  settingsButtonText: { fontSize: 13, fontWeight: "600", color: "#1E293B" },
-  card: {
-    backgroundColor: "#FFFFFF",
-    borderRadius: 16,
-    padding: 16,
-    gap: 12,
-    shadowColor: "#0F172A",
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
-  },
-  sectionTitle: { fontSize: 16, fontWeight: "700", color: "#0F172A" },
-  hint: { fontSize: 13, color: "#64748B", lineHeight: 18 },
-  input: {
-    borderWidth: 1,
-    borderColor: "#CBD5E1",
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
-    color: "#0F172A",
-  },
-  statusOk: { fontSize: 13, color: "#15803D", fontWeight: "600" },
-  primaryButton: {
-    backgroundColor: "#0F172A",
-    paddingVertical: 14,
-    borderRadius: 12,
-    alignItems: "center",
-  },
-  primaryButtonDisabled: { opacity: 0.45 },
-  primaryButtonText: { color: "#FFFFFF", fontSize: 15, fontWeight: "700" },
-  secondaryButton: {
-    backgroundColor: "#EFF6FF",
-    borderWidth: 1,
-    borderColor: "#BFDBFE",
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: "center",
-  },
-  secondaryButtonText: { color: "#1D4ED8", fontSize: 14, fontWeight: "600" },
-  fileBox: {
-    backgroundColor: "#F8FAFC",
-    borderWidth: 1,
-    borderColor: "#E2E8F0",
-    borderRadius: 10,
-    padding: 12,
-    gap: 4,
-  },
-  fileRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  badge: {
-    backgroundColor: "#0F172A",
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  badgeText: { color: "#FFFFFF", fontSize: 11, fontWeight: "700" },
-  fileName: { flex: 1, fontSize: 14, fontWeight: "600", color: "#0F172A" },
-  fileMeta: { fontSize: 12, color: "#64748B" },
-  errorText: { fontSize: 13, color: "#DC2626", fontWeight: "500" },
-  verdictBanner: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 14,
-    gap: 8,
-  },
-  verdictTitle: { fontSize: 17, fontWeight: "700" },
-  verdictScore: { fontSize: 14, fontWeight: "600" },
-  progressTrack: {
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: "rgba(15, 23, 42, 0.12)",
-    overflow: "hidden",
-  },
-  progressFill: { height: "100%", borderRadius: 4 },
-  label: { fontSize: 13, fontWeight: "700", color: "#334155", marginTop: 4 },
-  explanation: { fontSize: 14, color: "#1E293B", lineHeight: 20 },
-  segmentsBlock: { gap: 8, marginTop: 4 },
-  segmentRow: { flexDirection: "row", alignItems: "center", gap: 8 },
-  segmentTime: { width: 88, fontSize: 12, color: "#475569" },
-  segmentBarTrack: {
-    flex: 1,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: "#E2E8F0",
-    overflow: "hidden",
-  },
-  segmentBarFill: { height: "100%", borderRadius: 4 },
-  segmentScore: { width: 38, textAlign: "right", fontSize: 12, fontWeight: "600", color: "#166534" },
-  segmentScoreSuspect: { color: "#DC2626" },
-  metaBlock: {
+    backgroundColor: colors.surface,
     borderTopWidth: 1,
-    borderTopColor: "#E2E8F0",
-    paddingTop: 10,
-    gap: 2,
+    borderTopColor: colors.line,
+    paddingTop: space.sm,
   },
-  metaText: { fontSize: 12, color: "#64748B" },
+  tab: { flex: 1, alignItems: "center", gap: 2, minHeight: 48 },
+  tabIcon: { paddingHorizontal: 16, paddingVertical: 4, borderRadius: 14 },
+  tabIconSelected: { backgroundColor: colors.accentSoft },
+  tabLabel: { fontSize: 12, fontWeight: "600" },
 });

@@ -19,6 +19,8 @@ models/*
 *.tflite
 *.npy
 *.npz
+backend/models/gend_clip_l14.*
+backend/models/gend_download.part
 
 # Médias
 *.mp4
