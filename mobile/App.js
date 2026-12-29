@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   Animated,
+  ActivityIndicator,
   BackHandler,
   Easing,
   KeyboardAvoidingView,
@@ -15,9 +15,8 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DEFAULT_API_URL, DETECTED_API_URL, fetchServerStatus, normalizeBaseUrl } from "./src/api";
-import { DEFAULT_MODE } from "./src/config";
-import { ShieldMark } from "./src/components/BrandGraphics";
 import { Icon } from "./src/components/Icon";
+import { ShieldMark } from "./src/components/BrandGraphics";
 import { ResultView } from "./src/components/ResultView";
 import { useReducedMotion } from "./src/components/ui";
 import { HistoryScreen } from "./src/screens/HistoryScreen";
@@ -29,7 +28,7 @@ import { MAX_HISTORY, createEntry, loadState, saveState } from "./src/storage";
 import { colors, space } from "./src/theme";
 
 const SCREEN_TITLES = {
-  home: "SynthScan",
+  home: "DeepFake Detector",
   text: "Analyse du texte",
   media: "Analyse multimédia",
   history: "Historique",
@@ -79,9 +78,9 @@ function Main({ initialState }) {
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState("home");
   const [mediaType, setMediaType] = useState(null);
+  // Page shown above the current screen: { type: "settings" } or { type: "result", entry }.
   const [overlay, setOverlay] = useState(null);
   const [apiUrl, setApiUrl] = useState(initialState.apiUrl || DEFAULT_API_URL);
-  const [mode, setMode] = useState(initialState.mode || DEFAULT_MODE);
   const [history, setHistory] = useState(initialState.history || []);
   const [connection, setConnection] = useState("checking");
   const [status, setStatus] = useState(null);
@@ -94,6 +93,7 @@ function Main({ initialState }) {
   const connect = useCallback(async (url, preferDetected = false) => {
     const check = ++latestCheck.current;
     setConnection("checking");
+    // The saved address stops working when the PC changes network: try the detected one as well.
     const fallback =
       DETECTED_API_URL && DETECTED_API_URL !== url ? fetchServerStatus(DETECTED_API_URL).catch(() => null) : null;
     if (preferDetected && fallback) {
@@ -136,8 +136,8 @@ function Main({ initialState }) {
       firstRender.current = false;
       return;
     }
-    saveState({ apiUrl, mode, history });
-  }, [apiUrl, mode, history]);
+    saveState({ apiUrl, history });
+  }, [apiUrl, history]);
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -145,7 +145,8 @@ function Main({ initialState }) {
       else if (tab !== "home") {
         setMediaType(null);
         setTab("home");
-      } else return false;
+      }
+      else return false;
       return true;
     });
     return () => subscription.remove();
@@ -173,10 +174,9 @@ function Main({ initialState }) {
 
   const openEntry = (entry) => setOverlay({ type: "result", entry });
   const overlayTitle = overlay?.type === "settings" ? "Réglages" : "Résultat";
-  const screenTitle =
-    tab === "media" && mediaType
-      ? { image: "Analyse d’image", audio: "Analyse audio", video: "Analyse vidéo" }[mediaType]
-      : SCREEN_TITLES[tab];
+  const screenTitle = tab === "media" && mediaType
+    ? { image: "Analyse d’image", audio: "Analyse audio", video: "Analyse vidéo" }[mediaType]
+    : SCREEN_TITLES[tab];
   const shows = (key) => !overlay && tab === key;
 
   return (
@@ -236,7 +236,6 @@ function Main({ initialState }) {
             history={history}
             connection={connection}
             status={status}
-            mode={mode}
             onNavigate={navigate}
             onOpen={openEntry}
           />
@@ -252,8 +251,6 @@ function Main({ initialState }) {
         <Page visible={shows("media")} scrollRef={mediaScroll}>
           <MediaScreen
             apiUrl={apiUrl}
-            mode={mode}
-            onChangeMode={setMode}
             status={status}
             mediaType={mediaType}
             onNavigate={navigate}
@@ -275,8 +272,6 @@ function Main({ initialState }) {
               <SettingsScreen
                 key={apiUrl}
                 apiUrl={apiUrl}
-                mode={mode}
-                onChangeMode={setMode}
                 connection={connection}
                 status={status}
                 error={connectionError}
@@ -288,6 +283,7 @@ function Main({ initialState }) {
           </Page>
         )}
       </View>
+
     </KeyboardAvoidingView>
   );
 }
@@ -335,7 +331,7 @@ function SplashScreen() {
         <ShieldMark />
       </Animated.View>
       <Animated.Text style={[styles.splashTitle, { opacity: copyOpacity, transform: [{ translateY: copyOffset }] }]}>
-        SynthScan
+        DeepFake Detector
       </Animated.Text>
       <Animated.Text style={[styles.splashSubtitle, { opacity: copyOpacity, transform: [{ translateY: copyOffset }] }]}>
         Vérifiez l’authenticité de vos contenus
@@ -364,7 +360,11 @@ export default function App() {
   }, []);
   return (
     <SafeAreaProvider>
-      {initialState ? <Main initialState={initialState} /> : <SplashScreen />}
+      {initialState ? (
+        <Main initialState={initialState} />
+      ) : (
+        <SplashScreen />
+      )}
     </SafeAreaProvider>
   );
 }

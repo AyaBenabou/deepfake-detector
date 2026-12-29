@@ -49,13 +49,13 @@ function Statistics({ history }) {
   );
 }
 
-export function HomeScreen({ history, connection, status, mode, onNavigate, onOpen }) {
+export function HomeScreen({ history, connection, status, onNavigate, onOpen }) {
   const connectionLabel = {
     checking: "Connexion au serveur",
     online: "Serveur connecté",
-    offline: mode === "local" ? "Hors-ligne · Local ONNX actif" : "Serveur injoignable, vérifier l’adresse",
+    offline: "Serveur injoignable, vérifier l’adresse",
   }[connection];
-  const connectionColor = { online: colors.human, offline: mode === "local" ? colors.uncertain : colors.ai, checking: colors.uncertain }[connection];
+  const connectionColor = { online: colors.human, offline: colors.ai, checking: colors.uncertain }[connection];
   const missing = [
     ["text_ready", "texte"],
     ["image_ready", "image"],
@@ -84,14 +84,17 @@ export function HomeScreen({ history, connection, status, mode, onNavigate, onOp
             hitSlop={10}
             style={[styles.legend, styles.connectionStatus]}
           >
-            <View style={[styles.dot, { backgroundColor: connectionColor }]} />
+            <View
+              style={[
+                styles.dot,
+                { backgroundColor: connectionColor },
+              ]}
+            />
             <Text style={styles.heroSmall}>{connectionLabel}</Text>
           </Pressable>
         </View>
         <Text style={[type.display, styles.heroTitle]}>Quel contenu souhaitez-vous vérifier ?</Text>
-        <Text style={[type.body, styles.heroDescription]}>
-          Texte, image, audio ou vidéo : choisissez un format pour lancer l’analyse (image en {mode === "local" ? "local ONNX" : "mode serveur"}).
-        </Text>
+        <Text style={[type.body, styles.heroDescription]}>Texte, image, audio ou vidéo : choisissez un format pour lancer l’analyse.</Text>
         <View style={styles.heroFooter}>
           <View style={styles.heroFooterRule} />
           <Text style={styles.heroFooterText}>QUATRE FORMATS · UNE SEULE INTERFACE</Text>

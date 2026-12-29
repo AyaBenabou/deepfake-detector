@@ -38,13 +38,10 @@ export const shadow = {
   elevation: 3,
 };
 
-/** Presentation of the labels / verdicts returned by both local and server engines. */
+/** Presentation of the labels returned by the API. */
 export function getVerdict(result) {
-  const mediaType = result?.media_type || result?.modalite;
-  const isText = mediaType === "text";
-  const label = (result?.label || "").toLowerCase();
-  const verdict = result?.verdict;
-  if (verdict === "genere" || label === "probablement généré") {
+  const isText = result.media_type === "text";
+  if (result.label === "probablement généré") {
     return {
       key: "ai",
       title: isText ? "Probablement écrit par une IA" : "Probablement généré par IA",
@@ -53,7 +50,7 @@ export function getVerdict(result) {
       soft: colors.aiSoft,
     };
   }
-  if (verdict === "reel" || label === "probablement réel") {
+  if (result.label === "probablement réel") {
     return {
       key: "human",
       title: isText ? "Probablement écrit par un humain" : "Probablement authentique",

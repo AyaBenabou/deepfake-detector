@@ -1,89 +1,92 @@
-# SynthScan — Détecteur de deepfakes multimodal (Texte, Image, Audio & Vidéo)
+# SynthScan — Détecteur de contenus générés par IA (Texte, Image, Audio & Vidéo)
 
-Application modulaire à **double mode d'exécution** pour les images (local ONNX hors-ligne ou serveur FastAPI) et **4 modalités** côté serveur avec explicabilité (XAI) :
+Application mobile **React Native (Expo SDK 58)** à **architecture hybride (Edge AI hors-ligne + API REST FastAPI)** couvrant 4 modalités avec explicabilité intégrée.
 
-- **Texte** : TF-IDF (mots 1-2 grammes + caractères 3-5 grammes) + régression logistique (`backend/weights/text_detector/`), avec contributions exactes par mot et par phrase.
-- **Image** :
-  - **Mode Serveur** : **DINOv2-Large-RINE** (`backend/weights/server_dinov2_l_merged.pt`) + Grad-CAM ViT mi-profondeur + métadonnées EXIF/C2PA/FFT. Fallback automatique sur `mobile_detector_int8.onnx` + occlusion si les poids DINOv2 (1,2 Go) sont absents.
-  - **Mode Local (appareil)** : `mobile/assets/models/mobile_detector_int8.onnx` exécuté via `onnxruntime-web` (WASM hors-ligne) ou `onnxruntime-react-native` (Android/iOS natif).
-- **Audio** : ResNet-18 sur spectrogrammes Log-Mel 16 kHz / fenêtres de 4 s (`backend/weights/best_audio_model.pth`) + occlusion par demi-seconde et par bande de fréquences avec contre-épreuve.
-- **Vidéo** : **YuNet** (détection et alignement des visages) + **GenD CLIP ViT-L/14** (OpenVINO, `backend/weights/gend_head.json`) + occlusion 4×4 avec contre-épreuve.
+Cahier des charges : [`docs/cahier_des_charges.pdf`](docs/cahier_des_charges.pdf)
 
 ---
 
-## Structure du projet
+## Architecture hybride (Edge AI vs Serveur FastAPI)
+
+| Modalité | Mode **Local (Edge · hors-ligne)** | Mode **Serveur (API FastAPI)** |
+|---|---|---|
+| **Texte (FR)** | **TF-IDF JSON + moteur JS pur** (`mobile/assets/models/text_tfidf.json`) — `< 5 ms`, explicabilité exacte par mot/phrase, **fonctionne même dans Expo Go** | TF-IDF + régression logistique (`backend/services/text.py`) |
+| **Image** | **`mobile_detector_int8.onnx`** (23 Mo, Student quantifié INT8) via ONNX Runtime *(APK EAS / Web)* | `mobile_detector_int8.onnx` + carte d'occlusion & contre-épreuve (`backend/services/image.py`) |
+| **Vidéo** | **Option A** : extraction de 6 frames + scoring par `mobile_detector_int8.onnx` *(APK EAS / Web)* | **YuNet (visages) + GenD CLIP ViT-L/14** OpenVINO + occlusion (`backend/services/video.py`) |
+| **Audio** | **Student ONNX INT8** distillé depuis XLS-R 300M (`audio/03_Distill_Audio_Student_ONNX.ipynb` → `audio_student_int8.onnx`) *(APK EAS / Web)* | **Wav2Vec2 XLS-R 300M** (`best_audio_xlsr.pt`, AUC `0,9794` / EER `7,77 %`) + calibration EER + occlusion temps/fréquences (`backend/services/audio.py`) |
+
+> **Compatibilité Expo Go vs APK EAS :**
+> - **Dans Expo Go** : tous les écrans, l'historique, le **mode Edge Texte** et les **4 modalités en mode Serveur** fonctionnent immédiatement par QR code.
+> - **Dans l'APK (EAS Build)** ou sur **Web** : l'ensemble de l'app **+** l'Edge ONNX hors-ligne pour Image, Vidéo et Audio.
+
+---
+
+## Structure du dépôt
 
 ```text
 audio/
-└── 01_exploration_audio_deepfake.py   # Script d'entraînement / évaluation ResNet-18 Log-Mel
-
+├── 01_exploration_audio_deepfake.py       # Baseline v1 (ResNet-18 Log-Mel)
+├── 02_Train_XLSR_Audio_Deepfake.ipynb     # Entraînement v2 (Wav2Vec2 XLS-R 300M, InTheWild + FR)
+├── 03_Distill_Audio_Student_ONNX.ipynb    # Distillation Teacher (XLS-R) -> Student ONNX INT8
+├── history_v2.json / metrics_v2.json      # Courbe 10 époques + évaluation standard & MP3
 backend/
-├── main.py                            # API REST stateless (/health, /api/status, /api/text|image|audio|video/analyze, /analyze, /api/analyze)
-├── export_onnx.py                     # Export PyTorch -> ONNX
+├── main.py                                # API FastAPI (/api/status, /api/analyze, /api/{modality}/analyze)
 ├── requirements.txt
-├── scripts/
-│   ├── install_video_model.py         # Télécharge YuNet + GenD CLIP ViT-L/14 et exporte en OpenVINO
-│   └── evaluate_video.py              # Évalue le modèle vidéo sur des dossiers réel/faux
-├── tests/
-│   ├── test_text.py                   # Vérifie l'exactitude mathématique des explications texte
-│   └── test_explanations.py           # Vérifie les cartes d'occlusion image/audio/vidéo
-├── weights/
-│   ├── text_detector/                 # Modèle texte FR (modele_tfidf.joblib, config_detector.json, detector.py)
-│   ├── gend_head.json                 # Couche finale GenD réentraînée sur DFDC
-│   ├── effb0_faces.pt                 # Modèle image léger (export ONNX)
-│   ├── server_dinov2_l_merged.pt      # Poids serveur DINOv2-Large (non versionné, >100 Mo)
-│   ├── gend_clip_l14.xml/.bin         # Modèle vidéo OpenVINO (installé par script, non versionné)
-│   ├── face_detection_yunet.onnx      # Détecteur de visages YuNet (installé par script, non versionné)
-│   └── best_audio_model.pth           # Modèle audio ResNet-18 (non versionné)
-└── models/
-    ├── fusion.py                      # Scoring 3 bandes + format JSON commun (modalite / media_type)
-    ├── attribution.py                 # Cartes d'occlusion signées et contre-épreuves
-    ├── text_model.py                  # Détection texte + contributions linéaires exactes
-    ├── image_model.py                 # DINOv2-Large-RINE + fallback mobile_detector_int8.onnx (occlusion)
-    ├── audio_model.py                 # ResNet-18 Log-Mel + occlusion temporelle/fréquentielle
-    ├── gend.py                        # Définition PyTorch de GenD CLIP ViT-L/14
-    └── video_model.py                 # YuNet + GenD OpenVINO + occlusion 4×4
-
-mobile/                                # Application Expo 52 (React 18 / RN 0.76)
-├── App.js                             # Navigation multi-écrans (Accueil, Texte, Média, Historique, Réglages)
-├── assets/models/                     # Modèles ONNX embarqués (effb0_faces.onnx, mobile_detector_int8.onnx)
+├── services/                              # text.py, image.py, audio.py (XLS-R 300M), video.py (YuNet+GenD), attribution.py
+├── scripts/                               # export_text_edge.py, install_video_model.py, evaluate_video.py
+├── tests/                                 # test_text.py, test_explanations.py
+├── models/                                # detecteur AI dans les texte/, gend_head.json, mobile_detector_int8.onnx
+└── weights/                               # Poids volumineux (>100 Mo, ignorés par Git) : best_audio_xlsr.pt
+mobile/
+├── App.js / app.json / eas.json / metro.config.js
+├── assets/models/                         # text_tfidf.json (Edge JS), mobile_detector_int8.onnx (Edge ONNX)
 └── src/
-    ├── api.js / config.js / analyze.js / storage.js / theme.js
-    ├── local/                         # Inférence ONNX locale (web + natif)
-    ├── components/                    # Icon, HistoryRow, ResultView, ui
-    └── screens/                       # HomeScreen, TextScreen, MediaScreen, HistoryScreen, SettingsScreen
+    ├── api.js / storage.js / theme.js
+    ├── edge/                              # textEngine.js, imageEngine.js, videoEngine.js, audioEngine.js, ortRuntime.js
+    ├── components/                        # ResultView.js, ui.js, Icon.js, HistoryRow.js, BrandGraphics.js
+    └── screens/                           # HomeScreen, TextScreen, MediaScreen, HistoryScreen, SettingsScreen
+training/                                  # Notebooks d'entraînement DINOv2-Large & Student Image ONNX
+docs/                                      # Cahier des charges, présentations PPTX, texte explicatif audio
 ```
 
 ---
 
-## Démarrer le backend
+## 1. Lancer le backend FastAPI (mode Serveur — 4 modalités)
 
 ```powershell
 cd backend
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-# Installer YuNet + GenD CLIP ViT-L/14 (une fois par machine, ~1,2 Go téléchargé) :
-.\.venv\Scripts\python.exe scripts/install_video_model.py
-# Lancer l'API :
-.\.venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+# (Optionnel) Télécharger le modèle vidéo YuNet + GenD CLIP ViT-L/14 :
+python scripts/install_video_model.py
+
+# Placer best_audio_xlsr.pt dans backend/weights/ (ou backend/models/), puis lancer :
+uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
-Tests unitaires :
-
-```powershell
-cd backend
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-> **Formats audio :** `WAV`, `MP3`, `OGG`, `OPUS` et `FLAC` sont décodés nativement via `soundfile`. Pour `M4A` / `AAC`, installez `ffmpeg`.
+* Swagger interactif : <http://127.0.0.1:8000/docs>
+* Tests unitaires : `python -m unittest discover -s tests -v`
 
 ---
 
-## Démarrer l'application mobile (Expo 52)
+## 2. Lancer l'application mobile
 
 ```powershell
 cd mobile
 npm install
-npm run start     # Expo Go / Dev Client
-npm run web       # Web (mode Local ONNX hors-ligne disponible)
-npm run test      # Test du moteur de scoring local
+npx expo start
 ```
+
+* **Test rapide avec Expo Go :** scannez le QR code (Texte Edge hors-ligne + Serveur 4 modalités).
+* **Compiler l'APK Android avec Edge ONNX complet (EAS Build) :**
+  ```powershell
+  npm install -g eas-cli
+  eas login
+  # Development Build (rechargement Wi-Fi sans recompiler) :
+  eas build -p android --profile development
+  # APK installable autonome :
+  eas build -p android --profile preview
+  ```
+* **Activer l'Audio Student Edge :** exécutez `audio/03_Distill_Audio_Student_ONNX.ipynb` sur Colab, copiez `audio_student_int8.onnx` dans `mobile/assets/models/`, puis activez le `require(...)` dans `mobile/src/edge/audioModelAsset.js`.

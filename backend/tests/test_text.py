@@ -1,4 +1,4 @@
-"""Checks for the text service. Run from backend/: python -m unittest discover -s tests"""
+"""Checks for the text service. Run from backend/: python -m unittest discover tests"""
 
 import math
 from pathlib import Path
@@ -7,14 +7,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from models.text_model import (  # noqa: E402
-    MAX_TEXT_CHARS,
-    TextInputError,
-    _score_to_label,
-    explain,
-    load_detector,
-    predict_text,
-)
+from services.text import MAX_TEXT_CHARS, TextInputError, _score_to_label, load_detector, predict_text, explain  # noqa: E402
 
 AI_STYLE = (
     "L'intelligence artificielle est un domaine en pleine évolution qui transforme de nombreux secteurs. "
@@ -29,6 +22,7 @@ HUMAN_STYLE = (
     "sonneur. J'ai fini par changer de wagon à Mâcon. Bref, on est arrivés avec 40 minutes de retard, et "
     "évidemment plus de tram. Du coup j'ai marché sous la pluie, trempé jusqu'aux os."
 )
+# Emoji, characters that grow when lowercased, repeated spaces and a URL.
 UNUSUAL = "İstanbul 😀 ( test )  https://exemple.fr ΑΣ ﬁn… " * 12
 
 

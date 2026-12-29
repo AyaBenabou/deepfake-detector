@@ -4,31 +4,24 @@ import { Image, StyleSheet, Text, View } from "react-native";
 import { colors, formatPercent, formatSigned, getVerdict, radius, space, type } from "../theme";
 import { Badge, Card, Reveal, Segmented } from "./ui";
 
-const DEFAULT_THRESHOLDS = { human: 0.35, ai: 0.65 };
-
-function resolveImageUri(image, mime) {
-  if (!image) return null;
-  if (image.startsWith("data:")) return image;
-  const resolvedMime = mime || "image/jpeg";
-  return `data:${resolvedMime};base64,${image}`;
-}
+const DEFAULT_THRESHOLDS = { human: 0.4, ai: 0.6 };
 
 function MediaResultPreview({ result }) {
   const heatmap = result.explanation?.heatmaps?.[0];
-  const raw = heatmap?.image || result.heatmap;
-  if (!raw) return null;
-  const uri = resolveImageUri(raw, heatmap?.mime || (raw.startsWith("data:") ? undefined : "image/png"));
-  const ratio = heatmap?.width && heatmap?.height ? heatmap.width / heatmap.height : 1;
-  return (
-    <View style={styles.resultPreview}>
-      <Image
-        source={{ uri }}
-        style={[styles.resultPreviewImage, { aspectRatio: ratio }]}
-        resizeMode="contain"
-        accessibilityLabel="Aperçu des zones analysées"
-      />
-    </View>
-  );
+  if (heatmap?.image) {
+    return (
+      <View style={styles.resultPreview}>
+        <Image
+          source={{ uri: `data:image/jpeg;base64,${heatmap.image}` }}
+          style={[styles.resultPreviewImage, { aspectRatio: heatmap.width / heatmap.height }]}
+          resizeMode="contain"
+          accessibilityLabel="Aperçu des zones analysées"
+        />
+      </View>
+    );
+  }
+
+  return null;
 }
 
 /** Score placed on a scale that shows the thresholds used for the classification. */
@@ -38,9 +31,9 @@ function ScoreScale({ score, thresholds, lowLabel }) {
     <View style={{ gap: space.sm }}>
       <View style={styles.scale}>
         <View style={[styles.zone, { flex: human, backgroundColor: colors.human }]} />
-        <View style={[styles.zone, { flex: Math.max(0.01, ai - human), backgroundColor: colors.uncertain }]} />
-        <View style={[styles.zone, { flex: Math.max(0.01, 1 - ai), backgroundColor: colors.ai }]} />
-        <View style={[styles.marker, { left: `${Math.max(0, Math.min(1, score)) * 100}%` }]} />
+        <View style={[styles.zone, { flex: ai - human, backgroundColor: colors.uncertain }]} />
+        <View style={[styles.zone, { flex: 1 - ai, backgroundColor: colors.ai }]} />
+        <View style={[styles.marker, { left: `${score * 100}%` }]} />
       </View>
       <View style={styles.scaleLabels}>
         <Text style={type.small}>{lowLabel}</Text>
@@ -53,8 +46,7 @@ function ScoreScale({ score, thresholds, lowLabel }) {
 
 function VerdictCard({ result }) {
   const verdict = getVerdict(result);
-  const mediaType = result.media_type || result.modalite;
-  const isText = mediaType === "text";
+  const isText = result.media_type === "text";
   const confidence = Math.max(result.score, 1 - result.score);
   const displayedProbability = verdict.key === "human" ? 1 - result.score : result.score;
   const probabilityLabel = verdict.key === "human" ? "Probabilité d’authenticité" : "Probabilité IA";
@@ -140,13 +132,9 @@ function ContributionRow({ label, detail, value, max }) {
 function Legend() {
   return (
     <View style={styles.legend}>
-      <View style={[styles.swatch, { backgroundColor: colors.humanSoft }]} />
-      <View style={[styles.swatch, { backgroundColor: "#AFD3E4" }]} />
-      <Text style={[type.small, styles.legendItem]}>vers l’humain</Text>
-      <View style={[styles.swatch, { backgroundColor: colors.aiSoft }]} />
-      <View style={[styles.swatch, { backgroundColor: "#F3B6A6" }]} />
-      <Text style={[type.small, styles.legendItem]}>vers l’IA</Text>
-      <Text style={[type.small, styles.legendItem]}>· souligné = poids plus élevé</Text>
+      <Text style={[styles.legendItem, highlight(-2)]}> vers l’humain </Text>
+      <Text style={[styles.legendItem, highlight(2)]}> vers l’IA </Text>
+      <Text style={type.small}>teinte plus forte = poids plus élevé</Text>
     </View>
   );
 }
@@ -159,6 +147,7 @@ function highlight(level) {
   return null;
 }
 
+/** Bucket contributions and merge neighbours, to keep the number of text nodes low. */
 function toRuns(items) {
   const max = Math.max(...items.map((item) => Math.abs(item.contribution)), 0);
   const runs = [];
@@ -278,7 +267,7 @@ function ScoreRow({ label, score }) {
   );
 }
 
-const seconds = (value) => `${Number(value).toFixed(1).replace(".", ",")} s`;
+const seconds = (value) => `${value.toFixed(1).replace(".", ",")} s`;
 
 const METHOD_NOTES = {
   image:
@@ -296,13 +285,11 @@ const HEATMAP_TITLES = {
 };
 
 function Heatmap({ item, label }) {
-  const uri = resolveImageUri(item.image, item.mime);
-  const ratio = item.width && item.height ? item.width / item.height : 1;
   return (
     <View style={styles.heatmap}>
       <Image
-        source={{ uri }}
-        style={[styles.heatmapImage, { aspectRatio: ratio }]}
+        source={{ uri: `data:image/jpeg;base64,${item.image}` }}
+        style={[styles.heatmapImage, { aspectRatio: item.width / item.height }]}
         resizeMode="contain"
         accessibilityLabel={label}
       />
@@ -321,8 +308,9 @@ const PARTS = {
   audio: { name: "moments", scope: "de cette fenêtre" },
 };
 
+/** Counter-test: the server ran the model again without the parts supporting the result. */
 function CounterTest({ check, mediaType }) {
-  const { name, scope } = PARTS[mediaType] || PARTS.image;
+  const { name, scope } = PARTS[mediaType];
   const side = check.towards === "ai" ? "l’IA" : "le réel";
   if (!check.masked_share) {
     return <Text style={type.body}>Aucune partie isolée ne pousse vers {side} : le résultat vient de l’ensemble.</Text>;
@@ -345,121 +333,112 @@ function CounterTest({ check, mediaType }) {
   );
 }
 
-function ForensicsCard({ result }) {
-  const f = result.forensics;
-  if (!f) return null;
-  const camName = [f.metadata?.camera_exif?.Make, f.metadata?.camera_exif?.Model].filter(Boolean).join(" ");
+function HeatmapCard({ result }) {
+  const { heatmaps, check, window } = result.explanation;
+  const [first, ...others] = heatmaps;
+  const mediaType = result.media_type;
+  const label = `${HEATMAP_TITLES[mediaType]} : rouge vers l’IA, bleu vers le réel`;
   return (
     <Card>
-      <Text style={type.title}>Indices forensiques (Serveur)</Text>
-      {f.views && (
+      <Text style={type.title}>{HEATMAP_TITLES[mediaType]}</Text>
+      {window && (
         <Text style={type.body}>
-          Vues : globale {formatPercent(f.views.global ?? 0)}
-          {f.views.center != null ? ` · zoom central ${formatPercent(f.views.center)}` : ""}
+          Fenêtre la plus influente : {seconds(window.t_debut)} – {seconds(window.t_fin)}
         </Text>
       )}
-      <Text style={type.body}>
-        {result.verdict === "reel"
-          ? "Zones suspectes : aucune zone suspecte significative."
-          : `Foyers chauds : ${f.hot_regions?.length ? f.hot_regions.join(", ") : "activation diffuse"} (${f.active_surface_pct ?? 0} % actif, pic ${f.peak_activation ?? 0}).`}
-      </Text>
+      <View style={styles.legend}>
+        <View style={[styles.swatch, { backgroundColor: "rgb(214, 40, 20)" }]} />
+        <Text style={type.small}>vers l’IA</Text>
+        <View style={[styles.swatch, { backgroundColor: "rgb(20, 110, 190)" }]} />
+        <Text style={type.small}>vers le réel</Text>
+        <Text style={type.small}>teinte forte = effet élevé</Text>
+      </View>
+      <Heatmap item={first} label={label} />
+      {others.length > 0 && (
+        <View style={styles.heatmapRow}>
+          {others.map((item) => (
+            <Heatmap key={item.t} item={item} label={label} />
+          ))}
+        </View>
+      )}
+      <CounterTest check={check} mediaType={mediaType} />
+      <Text style={type.small}>{METHOD_NOTES[mediaType]}</Text>
+    </Card>
+  );
+}
+
+const hertz = (value) => (value >= 1000 ? `${(value / 1000).toFixed(1).replace(".", ",")} kHz` : `${value} Hz`);
+
+function AudioInfluence({ explanation }) {
+  const { times, bands } = explanation;
+  const max = Math.max(...[...times, ...bands].map((item) => Math.abs(item.contribution)));
+  return (
+    <Card>
+      <Text style={type.title}>Influence dans le son</Text>
       <Text style={type.small}>
-        Signal image : netteté (Laplacien) {f.lap_var_global ?? "—"} · hautes fréquences (FFT) {f.fft_hf_ratio ?? "—"}
+        Effet sur le modèle quand cette partie est masquée. À droite : vers l’IA. À gauche : vers le réel.
       </Text>
-      <Text style={type.small}>
-        Métadonnées :{" "}
-        {f.metadata?.ai_markers?.length
-          ? `marqueurs IA (${f.metadata.ai_markers.join(", ")})`
-          : f.metadata?.has_camera_exif
-            ? `EXIF caméra (${camName || "présent"})`
-            : "aucun EXIF caméra ni C2PA"}
-      </Text>
+      <Text style={type.heading}>Par moment</Text>
+      {times.map((item) => (
+        <ContributionRow
+          key={item.t_debut}
+          label={`${seconds(item.t_debut)} – ${seconds(item.t_fin)}`}
+          detail={item.padding ? "silence ajouté" : ""}
+          value={item.contribution}
+          max={max}
+        />
+      ))}
+      <View style={styles.divider} />
+      <Text style={type.heading}>Par hauteur de son</Text>
+      {bands.map((item) => (
+        <ContributionRow
+          key={item.hz_min}
+          label={`${hertz(item.hz_min)} – ${hertz(item.hz_max)}`}
+          value={item.contribution}
+          max={max}
+        />
+      ))}
     </Card>
   );
 }
 
 function MediaExplanation({ result }) {
-  const mediaType = result.media_type || result.modalite;
-  const { explanation } = result;
-  const models = Object.entries(result.models || {});
-  const frames = result.frames || [];
   const segments = result.segments || [];
-  const isGradcam = explanation?.method === "gradcam";
-  const heatmaps = explanation?.heatmaps?.length
-    ? explanation.heatmaps
-    : result.heatmap
-      ? [{ image: result.heatmap, mime: result.heatmap.startsWith("data:") ? undefined : "image/png", width: 1, height: 1 }]
-      : [];
-
+  const frames = result.frames || [];
+  const models = Object.entries(result.models || {});
+  // Analyses saved before heatmaps existed have no explanation.
+  const { explanation } = result;
   return (
     <>
+      {explanation && <HeatmapCard result={result} />}
+      {explanation?.times && <AudioInfluence explanation={explanation} />}
       <Card>
-        <Text style={type.title}>Pourquoi ce résultat</Text>
+        <Text style={type.title}>Mesures</Text>
         <Text style={type.body}>{result.explication}</Text>
-      </Card>
-      {heatmaps.length > 0 && (
-        <Card>
-          <Text style={type.title}>
-            {isGradcam
-              ? `Carte d’influence (${result.forensics?.heatmap_method || "Grad-CAM"})`
-              : HEATMAP_TITLES[mediaType] || "Zones influentes"}
+        {result.media_type === "video" && (
+          <Text style={type.small}>
+            Le modèle cherche les visages échangés ou retouchés. Il n’est pas fait pour les vidéos entièrement créées par
+            IA (Sora, Veo…) : un score bas ne les exclut pas.
           </Text>
-          <View style={styles.heatmapRow}>
-            {heatmaps.map((item, idx) => (
-              <Heatmap key={idx} item={item} label={HEATMAP_TITLES[mediaType] || "Carte d’influence"} />
-            ))}
-          </View>
-          {isGradcam ? (
-            <Text style={type.small}>
-              {result.verdict === "reel"
-                ? "Carte calme : aucune région n’a déclenché de foyer suspect significatif."
-                : "Zones rouges / entourées en blanc : régions ayant le plus poussé le classifieur vers « généré »."}
-            </Text>
-          ) : explanation?.method === "occlusion" ? (
-            <>
-              <View style={styles.legend}>
-                <View style={[styles.swatch, { backgroundColor: colors.ai }]} />
-                <Text style={type.small}>vers l’IA</Text>
-                <View style={[styles.swatch, { backgroundColor: colors.human }]} />
-                <Text style={type.small}>vers le réel</Text>
-              </View>
-              <Text style={type.small}>{METHOD_NOTES[mediaType]}</Text>
-              {explanation.check && <CounterTest check={explanation.check} mediaType={mediaType} />}
-            </>
-          ) : (
-            <Text style={type.small}>Carte d’activation locale (ONNX CAM) calculée sur l’appareil.</Text>
-          )}
-        </Card>
-      )}
-      {result.forensics && <ForensicsCard result={result} />}
-      {explanation?.bands?.length > 0 && (
-        <Card>
-          <Text style={type.title}>Fréquences qui ont compté</Text>
-          {explanation.bands.map((band) => (
-            <ContributionRow
-              key={band.hz_min}
-              label={`${band.hz_min} – ${band.hz_max} Hz`}
-              value={band.contribution}
-              max={Math.max(...explanation.bands.map((b) => Math.abs(b.contribution)))}
-            />
-          ))}
-        </Card>
-      )}
+        )}
+        <Text style={type.small}>
+          Ces couleurs montrent où regarde le modèle, pas ce qu’il y a reconnu. Une zone rouge n’est pas la preuve d’une
+          retouche à cet endroit.
+        </Text>
+      </Card>
       {segments.length > 0 && (
         <Card>
-          <Text style={type.title}>Score par segment</Text>
-          {segments.map((s, idx) => {
-            const start = s.t_debut ?? s.debut ?? 0;
-            const end = s.t_fin ?? s.fin ?? 0;
-            return <ScoreRow key={`${start}-${idx}`} label={`${seconds(start)} – ${seconds(end)}`} score={s.score} />;
-          })}
+          <Text style={type.title}>Score par fenêtre de 4 s</Text>
+          {segments.map((s) => (
+            <ScoreRow key={s.t_debut} label={`${seconds(s.t_debut)} – ${seconds(s.t_fin)}`} score={s.score} />
+          ))}
         </Card>
       )}
       {frames.length > 0 && (
         <Card>
-          <Text style={type.title}>Score par visage analysé</Text>
-          {frames.map((f, idx) => (
-            <ScoreRow key={`${f.t}-${idx}`} label={`À ${seconds(f.t)}`} score={f.score} />
+          <Text style={type.title}>Score par image analysée</Text>
+          {frames.map((f, index) => (
+            <ScoreRow key={index} label={seconds(f.t)} score={f.score} />
           ))}
         </Card>
       )}
@@ -476,13 +455,11 @@ function MediaExplanation({ result }) {
 }
 
 function Details({ result }) {
-  const execLabel = result.execution === "local" ? "Local (ONNX)" : result.execution === "serveur" ? "Serveur (API)" : null;
   const rows = [
-    ["Mode", execLabel],
+    ["Mode d’exécution", result.execution === "local" ? "Local (Edge · hors-ligne)" : "Serveur (API)"],
     ["Modèle", Object.keys(result.models || {}).join(", ")],
     ["Mots analysés", result.word_count],
     ["Durée du média", result.duration_seconds != null ? seconds(result.duration_seconds) : null],
-    ["Images analysées", result.sampled_frames],
     ["Temps de calcul", result.elapsed_seconds != null ? `${String(result.elapsed_seconds).replace(".", ",")} s` : null],
   ].filter(([, value]) => value != null && value !== "");
   return (
@@ -499,11 +476,10 @@ function Details({ result }) {
 }
 
 export function ResultView({ result }) {
-  const mediaType = result.media_type || result.modalite;
   return (
     <Reveal style={{ gap: space.lg }}>
       <VerdictCard result={result} />
-      {mediaType === "text" ? <TextExplanation result={result} /> : <MediaExplanation result={result} />}
+      {result.media_type === "text" ? <TextExplanation result={result} /> : <MediaExplanation result={result} />}
       <Details result={result} />
     </Reveal>
   );

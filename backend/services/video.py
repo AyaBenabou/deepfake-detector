@@ -13,25 +13,19 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
-import tempfile
 import threading
 from typing import Any
 
 import cv2
 import numpy as np
-from fastapi import HTTPException
 from PIL import Image
 
-from .attribution import build_check, overlay, supporting_cells
-from .fusion import build_response
+from services.attribution import build_check, overlay, supporting_cells
 
 
-BACKEND_DIR = Path(__file__).resolve().parent.parent
-WEIGHTS_DIR = BACKEND_DIR / "weights"
-SEARCH_DIRS = (WEIGHTS_DIR, BACKEND_DIR / "models")
-
-MODEL_PATH = WEIGHTS_DIR / "gend_clip_l14.xml"
-FACE_DETECTOR_PATH = WEIGHTS_DIR / "face_detection_yunet.onnx"
+MODEL_DIR = Path(__file__).resolve().parent.parent / "models"
+MODEL_PATH = MODEL_DIR / "gend_clip_l14.xml"
+FACE_DETECTOR_PATH = MODEL_DIR / "face_detection_yunet.onnx"
 MODEL_NAME = "GenD (CLIP ViT-L/14)"
 CHECKPOINT_CANDIDATES = {
     MODEL_NAME: (MODEL_PATH.name,),
@@ -71,59 +65,32 @@ class ModelUnavailableError(Exception):
     """Raised when a model file is missing or cannot be loaded."""
 
 
-def _find_model_file(filename: str) -> Path | None:
-    for directory in SEARCH_DIRS:
-        candidate = directory / filename
-        if candidate.suffix == ".xml":
-            if candidate.is_file() and candidate.with_suffix(".bin").is_file():
-                return candidate
-        elif candidate.is_file():
-            return candidate
-    return None
-
-
 def checkpoint_paths() -> dict[str, Path | None]:
-    return {
-        name: _find_model_file(filename)
-        for name, (filename,) in CHECKPOINT_CANDIDATES.items()
-    }
-
-
-def is_ready() -> bool:
-    return all(path is not None for path in checkpoint_paths().values())
-
-
-def model_status() -> list[dict[str, Any]]:
-    paths = checkpoint_paths()
-    return [
-        {
-            "name": name,
-            "available": paths[name] is not None,
-            "file": paths[name].name if paths[name] else CHECKPOINT_CANDIDATES[name][0],
-        }
-        for name in CHECKPOINT_CANDIDATES
-    ]
+    paths: dict[str, Path | None] = {}
+    for name, (filename,) in CHECKPOINT_CANDIDATES.items():
+        files = [MODEL_DIR / filename]
+        if files[0].suffix == ".xml":
+            files.append(files[0].with_suffix(".bin"))
+        paths[name] = files[0] if all(file.is_file() for file in files) else None
+    return paths
 
 
 @lru_cache(maxsize=1)
 def load_model() -> Any:
     """Return the compiled network: [N, 3, 224, 224] -> margins [N]."""
-    paths = checkpoint_paths()
-    missing = [name for name, path in paths.items() if path is None]
+    missing = [name for name, path in checkpoint_paths().items() if path is None]
     if missing:
         raise ModelUnavailableError(
             f"Modèle vidéo manquant : {', '.join(missing)}. "
             "Depuis backend/, lancez : python scripts/install_video_model.py"
         )
-    model_path = paths[MODEL_NAME]
-    assert model_path is not None
     try:
         import openvino as ov
 
         # The rounding of 16-bit or 8-bit inference shifts the margins, hence the calibration.
-        return ov.Core().compile_model(str(model_path), "CPU", {"INFERENCE_PRECISION_HINT": "f32"})
+        return ov.Core().compile_model(str(MODEL_PATH), "CPU", {"INFERENCE_PRECISION_HINT": "f32"})
     except Exception as exc:
-        raise ModelUnavailableError(f"Impossible de charger {model_path.name}.") from exc
+        raise ModelUnavailableError(f"Impossible de charger {MODEL_PATH.name}.") from exc
 
 
 def score_faces(faces: np.ndarray) -> np.ndarray:
@@ -148,6 +115,7 @@ def _open(path: str | Path) -> cv2.VideoCapture:
 
 
 def _count_frames(path: str | Path) -> int:
+    """Count by reading: some containers do not store the number of frames."""
     capture = _open(path)
     count = 0
     while capture.grab():
@@ -211,8 +179,7 @@ def _align(frame: np.ndarray, points: np.ndarray) -> np.ndarray | None:
 
 def find_faces(frames: list[tuple[float, np.ndarray]]) -> list[tuple[float, np.ndarray]]:
     """Return [(time, aligned RGB face)]: the largest face of every frame that has one."""
-    detector_path = checkpoint_paths()["YuNet (visages)"] or FACE_DETECTOR_PATH
-    detector = cv2.FaceDetectorYN.create(str(detector_path), "", (320, 320), FACE_CONFIDENCE)
+    detector = cv2.FaceDetectorYN.create(str(FACE_DETECTOR_PATH), "", (320, 320), FACE_CONFIDENCE)
     faces = []
     for time, frame in frames:
         scale = min(1.0, DETECTION_SIDE / max(frame.shape[:2]))
@@ -247,7 +214,11 @@ def _hide(face: np.ndarray, cells: np.ndarray) -> np.ndarray:
 
 
 def _explain(face: np.ndarray, margin: float, frame: dict[str, float], towards_ai: bool) -> dict[str, Any]:
-    """Hide each region of the face, run the model again and map the change of the margin."""
+    """Hide each region of the face, run the model again and map the change of the margin.
+
+    A map read from the attention of the network was tried first and rejected: its regions
+    weighed no more than regions drawn at random.
+    """
     count = OCCLUSION_GRID**2
     each_cell = np.eye(count, dtype=bool).reshape(count, OCCLUSION_GRID, OCCLUSION_GRID)
     without = score_faces(np.stack([_hide(face, cell) for cell in each_cell]))
@@ -261,7 +232,6 @@ def _explain(face: np.ndarray, margin: float, frame: dict[str, float], towards_a
         "heatmaps": [
             {
                 "image": overlay(face, influence, float(np.abs(influence).max())),
-                "mime": "image/jpeg",
                 "width": IMAGE_SIZE,
                 "height": IMAGE_SIZE,
                 "t": frame["t"],
@@ -277,14 +247,6 @@ def _label(score: float) -> str:
         return "probablement généré"
     if score <= REAL_THRESHOLD:
         return "probablement réel"
-    return "incertain"
-
-
-def _verdict(score: float) -> str:
-    if score >= FAKE_THRESHOLD:
-        return "genere"
-    if score <= REAL_THRESHOLD:
-        return "reel"
     return "incertain"
 
 
@@ -310,7 +272,7 @@ def score_video(video_path: str | Path) -> dict[str, Any]:
     }
 
 
-def predict_video(video_path: str | Path, filename: str | None = None) -> dict[str, Any]:
+def predict_video(video_path: str | Path) -> dict[str, Any]:
     analysis = score_video(video_path)
     score, margins = analysis["score"], analysis["margins"]
     frames = [
@@ -329,43 +291,17 @@ def predict_video(video_path: str | Path, filename: str | None = None) -> dict[s
         "probablement réel": "la moyenne reste sous le seuil réel.",
         "incertain": "la moyenne se situe entre les deux seuils, vérification humaine conseillée.",
     }[label]
-    fiabilite = "elevee" if len(frames) >= 6 else ("moyenne" if len(frames) >= 3 else "faible")
-    heatmap_b64 = explanation["heatmaps"][0]["image"] if explanation.get("heatmaps") else None
-
-    return build_response(
-        modalite="video",
-        score=score,
-        fiabilite=fiabilite,
-        heatmap=heatmap_b64,
-        segments=[],
-        segments_suspects=[],
-        explication=f"{suspect_count} visage(s) sur {len(frames)} dépassent le seuil IA ; {summary}",
-        explanation=explanation,
-        thresholds={"human": REAL_THRESHOLD, "ai": FAKE_THRESHOLD},
-        stub=False,
-        duration_seconds=analysis["duration_seconds"],
-        sampled_frames=len(frames),
-        frames=frames,
-        models={MODEL_NAME: score},
-        device="cpu",
-        filename=filename,
-        label_override=label,
-        verdict_override=_verdict(score),
-    )
-
-
-def analyze(data: bytes, filename: str | None = None) -> dict[str, Any]:
-    suffix = Path(filename or "upload.mp4").suffix.lower() or ".mp4"
-    temp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(prefix="df-video-", suffix=suffix, delete=False) as tmp:
-            tmp.write(data)
-            temp_path = Path(tmp.name)
-        return predict_video(temp_path, filename=filename)
-    except VideoDecodeError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    except ModelUnavailableError as exc:
-        raise HTTPException(503, str(exc)) from exc
-    finally:
-        if temp_path is not None:
-            temp_path.unlink(missing_ok=True)
+    return {
+        "media_type": "video",
+        "score": round(score, 4),
+        "label": label,
+        "segments_suspects": [],
+        "explication": f"{suspect_count} visage(s) sur {len(frames)} dépassent le seuil IA ; {summary}",
+        "explanation": explanation,
+        "elapsed_seconds": None,
+        "duration_seconds": round(analysis["duration_seconds"], 2),
+        "sampled_frames": len(frames),
+        "frames": frames,
+        "models": {MODEL_NAME: round(score, 4)},
+        "device": "cpu",
+    }

@@ -4,7 +4,7 @@ Run from backend/: python scripts/install_video_model.py
 
 Needs about 1.9 GB of free disk space during the installation, 0.6 GB afterwards. An interrupted
 download resumes where it stopped. To avoid downloading on every machine, copy the two files
-``weights/gend_clip_l14.xml`` and ``weights/gend_clip_l14.bin`` instead.
+``models/gend_clip_l14.xml`` and ``models/gend_clip_l14.bin`` instead.
 """
 
 from __future__ import annotations
@@ -30,9 +30,8 @@ CHUNK = 1024 * 1024
 
 
 def install_face_detector() -> None:
-    from models.video_model import FACE_DETECTOR_PATH
+    from services.video import FACE_DETECTOR_PATH
 
-    FACE_DETECTOR_PATH.parent.mkdir(parents=True, exist_ok=True)
     if FACE_DETECTOR_PATH.is_file():
         return
     with urllib.request.urlopen(FACE_URL, timeout=60) as response:
@@ -43,7 +42,6 @@ def install_face_detector() -> None:
 
 
 def download(target: Path, attempts: int = 100) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
     for _ in range(attempts):
         done = target.stat().st_size if target.exists() else 0
         if done >= SIZE:
@@ -51,6 +49,7 @@ def download(target: Path, attempts: int = 100) -> None:
         request = urllib.request.Request(URL, headers={"Range": f"bytes={done}-"})
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
+                # A server ignoring the range sends the file from the start.
                 with target.open("ab" if response.status == 206 else "wb") as output:
                     while block := response.read(CHUNK):
                         output.write(block)
@@ -74,12 +73,12 @@ def export(weights: Path) -> None:
     import openvino as ov
     import torch
 
-    from models.gend import load_gend
-    from models.video_model import MODEL_PATH
+    from services.gend import load_gend
+    from services.video import MODEL_PATH
 
-    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
     network = load_gend(weights)
     converted = ov.convert_model(network, example_input=torch.zeros(2, 3, 224, 224), input=[-1, 3, 224, 224])
+    # Written under a temporary name: an interrupted export must not look like a usable model.
     partial = MODEL_PATH.with_name("partial_" + MODEL_PATH.name)
     ov.save_model(converted, partial, compress_to_fp16=True)
     partial.with_suffix(".bin").replace(MODEL_PATH.with_suffix(".bin"))
@@ -94,7 +93,7 @@ def main() -> None:
     install_face_detector()
     downloaded = weights is None
     if downloaded:
-        weights = Path(__file__).resolve().parent.parent / "weights" / "gend_download.part"
+        weights = Path(__file__).resolve().parent.parent / "models" / "gend_download.part"
         download(weights)
         print()
     verify(weights)

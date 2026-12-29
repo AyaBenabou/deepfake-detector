@@ -14,7 +14,6 @@ function formatDate(timestamp) {
 
 export function HistoryRow({ entry, onPress, first }) {
   const verdict = getVerdict(entry.result);
-  const mediaType = entry.result.media_type || entry.result.modalite;
   return (
     <Pressable
       accessibilityRole="button"
@@ -26,7 +25,7 @@ export function HistoryRow({ entry, onPress, first }) {
           {entry.title}
         </Text>
         <Text style={type.small}>
-          {TYPE_LABELS[mediaType] || mediaType} · {formatDate(entry.date)}
+          {TYPE_LABELS[entry.result.media_type]} · {formatDate(entry.date)}
         </Text>
       </View>
       <View style={styles.side}>

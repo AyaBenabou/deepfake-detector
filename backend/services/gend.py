@@ -2,7 +2,7 @@
 
 Source: https://huggingface.co/yermandy/GenD_CLIP_L_14 (MIT licence), "Deepfake Detection that
 Generalizes Across Benchmarks", WACV 2026. The published weights were trained on FaceForensics++.
-The final layer is replaced by ``weights/gend_head.json``, retrained on 320 DFDC videos.
+The final layer is replaced by ``models/gend_head.json``, retrained on 320 DFDC videos.
 
 Only ``scripts/install_video_model.py`` and the tests need this file: the API runs the exported
 OpenVINO model.
@@ -18,20 +18,7 @@ from torch import nn
 import torch.nn.functional as F
 
 
-BACKEND_DIR = Path(__file__).resolve().parent.parent
-HEAD_CANDIDATES = (
-    BACKEND_DIR / "weights" / "gend_head.json",
-    BACKEND_DIR / "models" / "gend_head.json",
-)
-HEAD_PATH = HEAD_CANDIDATES[0]
-
-
-def _resolve_head_path() -> Path:
-    for candidate in HEAD_CANDIDATES:
-        if candidate.is_file():
-            return candidate
-    return HEAD_PATH
-
+HEAD_PATH = Path(__file__).resolve().parent.parent / "models" / "gend_head.json"
 
 class Block(nn.Module):
     def __init__(self, width: int, heads: int):
@@ -96,7 +83,7 @@ def load_gend(path: str | Path) -> GenD:
                 .replace("post_layernorm", "post")
             )
             state[key] = value
-    head = json.loads(_resolve_head_path().read_text(encoding="utf-8"))
+    head = json.loads(HEAD_PATH.read_text(encoding="utf-8"))
     state["head.weight"] = torch.tensor([head["weight"]])
     state["head.bias"] = torch.tensor([head["bias"]])
     model = GenD()

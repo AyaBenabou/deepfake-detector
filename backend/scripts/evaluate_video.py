@@ -2,8 +2,8 @@
 
 Run from backend/: python scripts/evaluate_video.py REAL_FOLDER FAKE_FOLDER [--results scores.json]
 
-Uses the code of the API (models/video_model.py), without the explanation. With --results, scores
-are saved as they come and an interrupted evaluation resumes. Use videos absent from the training:
+Uses the code of the API (services/video.py), without the explanation. With --results, scores are
+saved as they come and an interrupted evaluation resumes. Use videos absent from the training:
 see "Modèle vidéo" in the README.
 """
 
@@ -16,7 +16,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from models.video_model import FAKE_THRESHOLD, REAL_THRESHOLD, VideoDecodeError, score_video  # noqa: E402
+from services.video import FAKE_THRESHOLD, REAL_THRESHOLD, VideoDecodeError, score_video  # noqa: E402
 
 EXTENSIONS = {".mp4", ".mov", ".avi"}
 

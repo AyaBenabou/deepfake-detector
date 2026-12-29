@@ -2,7 +2,8 @@ import React, { useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 
 import { normalizeBaseUrl } from "../api";
-import { Badge, Button, Card, ErrorBanner, ModuleIntro, Segmented } from "../components/ui";
+import { getEdgeCapabilities } from "../edge";
+import { Badge, Button, Card, ErrorBanner, ModuleIntro } from "../components/ui";
 import { colors, space, type } from "../theme";
 
 const MODELS = [
@@ -12,31 +13,19 @@ const MODELS = [
   ["video_ready", "Vidéo"],
 ];
 
-export function SettingsScreen({ apiUrl, mode, onChangeMode, connection, status, error, onConnect }) {
+export function SettingsScreen({ apiUrl, connection, status, error, onConnect }) {
   const [draft, setDraft] = useState(apiUrl);
+  const edgeCaps = getEdgeCapabilities();
+  // A new address can be submitted while the previous one is still being tried.
   const checking = connection === "checking" && normalizeBaseUrl(draft) === apiUrl;
   return (
     <>
       <ModuleIntro
         label="CONNEXION / SERVEUR"
         title="Réglages"
-        body="Configurez le mode d’analyse image et l’adresse du serveur API."
+        body="Configurez l’adresse du serveur et vérifiez sa disponibilité."
         icon="settings"
       />
-      <Card>
-        <Text style={type.title}>Mode d’analyse image</Text>
-        <Text style={type.body}>
-          Local (ONNX) fonctionne hors-ligne sur l’appareil. Serveur (API) utilise DINOv2-Large-RINE ou son fallback ONNX avec explicabilité détaillée.
-        </Text>
-        <Segmented
-          value={mode}
-          onChange={onChangeMode}
-          options={[
-            { value: "local", label: "Local (ONNX)" },
-            { value: "server", label: "Serveur (API)" },
-          ]}
-        />
-      </Card>
       <Card>
         <Text style={type.title}>Adresse du serveur</Text>
         <Text style={type.body}>
@@ -61,6 +50,41 @@ export function SettingsScreen({ apiUrl, mode, onChangeMode, connection, status,
           disabled={!draft.trim()}
           onPress={() => onConnect(draft)}
         />
+      </Card>
+      <Card>
+        <Text style={type.title}>Modèles Edge (hors-ligne)</Text>
+        <View style={styles.row}>
+          <Text style={type.body}>Texte (TF-IDF JSON · JS pur)</Text>
+          <Badge label="Prêt" />
+        </View>
+        <View style={styles.row}>
+          <Text style={type.body}>Image (INT8 ONNX)</Text>
+          {edgeCaps.image ? (
+            <Badge label="Prêt" />
+          ) : (
+            <Badge label="APK requis" color={colors.uncertain} background={colors.uncertainSoft} />
+          )}
+        </View>
+        <View style={styles.row}>
+          <Text style={type.body}>Vidéo (Frames + INT8 ONNX)</Text>
+          {edgeCaps.video ? (
+            <Badge label="Prêt" />
+          ) : (
+            <Badge label="APK requis" color={colors.uncertain} background={colors.uncertainSoft} />
+          )}
+        </View>
+        <View style={styles.row}>
+          <Text style={type.body}>Audio (Student distillé ONNX)</Text>
+          {edgeCaps.audio ? (
+            <Badge label="Prêt" />
+          ) : (
+            <Badge
+              label={edgeCaps.onnxRuntimeAvailable ? "À distiller" : "APK requis"}
+              color={colors.uncertain}
+              background={colors.uncertainSoft}
+            />
+          )}
+        </View>
       </Card>
       {connection === "online" && (
         <Card>

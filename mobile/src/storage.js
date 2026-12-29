@@ -1,8 +1,8 @@
 import { Platform } from "react-native";
 
-/** On-device persistence of the server address, execution mode and detection history (Expo 52). */
+/** On-device persistence of the server address and the detection history. */
 
-const FILE_NAME = "synthscan-state.json";
+const FILE_NAME = "deepfake-detector.json";
 export const MAX_HISTORY = 30;
 
 export async function loadState() {
@@ -13,17 +13,14 @@ export async function loadState() {
       serialized = window.localStorage.getItem(FILE_NAME);
       if (!serialized) return {};
     } else {
-      const FileSystem = await import("expo-file-system");
-      if (!FileSystem.documentDirectory) return {};
-      const fileUri = `${FileSystem.documentDirectory}${FILE_NAME}`;
-      const info = await FileSystem.getInfoAsync(fileUri);
-      if (!info.exists) return {};
-      serialized = await FileSystem.readAsStringAsync(fileUri);
+      const { File, Paths } = await import("expo-file-system");
+      const file = new File(Paths.document, FILE_NAME);
+      if (!file.exists) return {};
+      serialized = await file.text();
     }
     const state = JSON.parse(serialized);
     return {
       apiUrl: typeof state.apiUrl === "string" ? state.apiUrl : undefined,
-      mode: state.mode === "local" || state.mode === "server" ? state.mode : undefined,
       history: Array.isArray(state.history) ? state.history : undefined,
     };
   } catch (err) {
@@ -43,10 +40,8 @@ export function saveState(state) {
         if (typeof window !== "undefined") window.localStorage.setItem(FILE_NAME, serialized);
         return;
       }
-      const FileSystem = await import("expo-file-system");
-      if (!FileSystem.documentDirectory) return;
-      const fileUri = `${FileSystem.documentDirectory}${FILE_NAME}`;
-      await FileSystem.writeAsStringAsync(fileUri, serialized);
+      const { File, Paths } = await import("expo-file-system");
+      await new File(Paths.document, FILE_NAME).write(serialized);
     })
     .catch((err) => console.warn("Enregistrement de l'historique impossible :", err));
   return pendingWrite;
@@ -61,13 +56,10 @@ export function createEntry(title, result) {
 export function computeStats(history) {
   const stats = { total: history.length, ai: 0, human: 0, uncertain: 0, text: 0, image: 0, audio: 0, video: 0 };
   for (const { result } of history) {
-    const label = (result?.label || "").toLowerCase();
-    const verdict = result?.verdict;
-    if (verdict === "genere" || label === "probablement généré") stats.ai += 1;
-    else if (verdict === "reel" || label === "probablement réel") stats.human += 1;
+    if (result.label === "probablement généré") stats.ai += 1;
+    else if (result.label === "probablement réel") stats.human += 1;
     else stats.uncertain += 1;
-    const mediaType = result?.media_type || result?.modalite;
-    if (mediaType in stats) stats[mediaType] += 1;
+    if (result.media_type in stats) stats[result.media_type] += 1;
   }
   return stats;
 }

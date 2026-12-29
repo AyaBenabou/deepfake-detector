@@ -2,19 +2,25 @@ import React, { useState } from "react";
 import { Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { analyzeText } from "../api";
+import { analyzeTextLocally, getEdgeTextLimits } from "../edge";
 import { ResultView } from "../components/ResultView";
-import { Button, Card, ErrorBanner, LoadingCard, ModuleIntro } from "../components/ui";
+import { Button, Card, ErrorBanner, LoadingCard, ModuleIntro, Segmented } from "../components/ui";
 import { colors, space, type } from "../theme";
 
+// Used until the server has sent its own limits; the server always has the last word.
 const FALLBACK_LIMITS = { min_words: 50, max_chars: 20000 };
 
 export function TextScreen({ apiUrl, limits, onResult, scrollToTop }) {
   const [text, setText] = useState("");
+  // Text runs 100% locally in pure JS (works even in Expo Go and offline).
+  const [mode, setMode] = useState("local");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
 
-  const { min_words: minWords, max_chars: maxChars } = { ...FALLBACK_LIMITS, ...limits };
+  const edgeLimits = getEdgeTextLimits();
+  const activeLimits = mode === "local" ? edgeLimits : { ...FALLBACK_LIMITS, ...limits };
+  const { min_words: minWords, max_chars: maxChars } = activeLimits;
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
   const tooLong = text.length > maxChars;
   const ready = words >= minWords && !tooLong;
@@ -30,7 +36,7 @@ export function TextScreen({ apiUrl, limits, onResult, scrollToTop }) {
     setError("");
     setLoading(true);
     try {
-      const data = await analyzeText(apiUrl, text);
+      const data = mode === "local" ? analyzeTextLocally(text) : await analyzeText(apiUrl, text);
       setResult(data);
       onResult(text.trim().replace(/\s+/g, " ").slice(0, 90), data);
       scrollToTop();
@@ -67,6 +73,14 @@ export function TextScreen({ apiUrl, limits, onResult, scrollToTop }) {
         icon="text"
       />
       <Card>
+        <Segmented
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "local", label: "Local (Edge · hors-ligne)" },
+            { value: "server", label: "Serveur (API)" },
+          ]}
+        />
         <View style={styles.editorHeader}>
           <Text style={type.heading}>Votre texte</Text>
           <View style={styles.wordCount}>

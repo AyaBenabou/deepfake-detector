@@ -2,14 +2,15 @@ import React, { useEffect, useRef, useState } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 
-import { detectMediaType } from "../api";
-import { analyzeMediaLocalOrServer } from "../analyze";
+import { analyzeMedia, detectMediaType } from "../api";
+import { analyzeMediaLocally, getEdgeCapabilities } from "../edge";
 import { Icon } from "../components/Icon";
 import { ResultView } from "../components/ResultView";
 import { Badge, Button, Card, ErrorBanner, LoadingCard, ModuleIntro, Segmented } from "../components/ui";
 import { colors, space, type } from "../theme";
 
 const MEDIA_HEADINGS = { image: "Analyser une image", audio: "Analyser un audio", video: "Analyser une vidéo" };
+
 const TYPE_LABELS = { image: "Image", audio: "Audio", video: "Vidéo" };
 const MODULE_STYLES = {
   image: { label: "02 / ANALYSE D’IMAGE", color: colors.human, tint: colors.humanSoft },
@@ -23,13 +24,14 @@ function formatFileSize(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
 }
 
-export function MediaScreen({ apiUrl, mode, onChangeMode, status, mediaType, onNavigate, onResult, scrollToTop }) {
+export function MediaScreen({ apiUrl, status, mediaType, onNavigate, onResult, scrollToTop }) {
+  const edgeCaps = getEdgeCapabilities();
+  const [mode, setMode] = useState(edgeCaps.onnxRuntimeAvailable ? "local" : "server");
   const [selectedFile, setSelectedFile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
   const requestId = useRef(0);
-
   const mediaTitle = mediaType ? MEDIA_HEADINGS[mediaType] : "Image, audio et vidéo";
   const mediaDescription = mediaType
     ? `Choisissez un fichier ${TYPE_LABELS[mediaType].toLowerCase()} à vérifier.`
@@ -46,11 +48,11 @@ export function MediaScreen({ apiUrl, mode, onChangeMode, status, mediaType, onN
     setError("");
   }, [mediaType]);
 
-  const effectiveMediaType = selectedFile?.mediaType || mediaType;
-  const showModeToggle = !mediaType || mediaType === "image" || selectedFile?.mediaType === "image";
-  const isLocalImage = mode === "local" && selectedFile?.mediaType === "image";
-  const needsServer = mode === "local" && !!effectiveMediaType && effectiveMediaType !== "image";
-  const unavailable = mode === "server" && !!selectedFile && status?.[`${selectedFile.mediaType}_ready`] === false;
+  // Only claim a model is missing when the active execution mode cannot run it.
+  const unavailable =
+    mode === "server"
+      ? !!selectedFile && status?.[`${selectedFile.mediaType}_ready`] === false
+      : !!selectedFile && !edgeCaps[selectedFile.mediaType];
 
   async function handlePickFile() {
     setError("");
@@ -81,12 +83,10 @@ export function MediaScreen({ apiUrl, mode, onChangeMode, status, mediaType, onN
     setError("");
     setLoading(true);
     try {
-      const data = await analyzeMediaLocalOrServer({ mode, apiUrl, file: selectedFile });
+      const data = mode === "local" ? await analyzeMediaLocally(selectedFile) : await analyzeMedia(apiUrl, selectedFile);
       if (request !== requestId.current) return;
       setResult(data);
-      if (!data.stub) {
-        onResult(selectedFile.name || "Média", data);
-      }
+      onResult(selectedFile.name || "Média", data);
       scrollToTop();
     } catch (err) {
       if (request !== requestId.current) return;
@@ -107,16 +107,6 @@ export function MediaScreen({ apiUrl, mode, onChangeMode, status, mediaType, onN
     return (
       <>
         <ResultView result={result} />
-        {result.stub && (
-          <Button
-            title="Basculer vers Serveur (API)"
-            variant="secondary"
-            onPress={() => {
-              onChangeMode("server");
-              setResult(null);
-            }}
-          />
-        )}
         <Button title="Analyser un autre fichier" icon="search" onPress={handleReset} />
       </>
     );
@@ -133,25 +123,30 @@ export function MediaScreen({ apiUrl, mode, onChangeMode, status, mediaType, onN
         tint={moduleStyle.tint}
       />
       {mediaType && (
-        <Pressable accessibilityRole="button" onPress={() => onNavigate("media")} style={styles.allMediaLink}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => onNavigate("media")}
+          style={styles.allMediaLink}
+        >
           <Icon name="media" color={colors.accent} size={16} />
           <Text style={styles.allMediaText}>Tous les médias</Text>
         </Pressable>
       )}
-      {showModeToggle && (
+      <Card>
         <Segmented
           value={mode}
-          onChange={(nextMode) => {
-            onChangeMode(nextMode);
-            setError("");
-          }}
+          onChange={setMode}
           options={[
-            { value: "local", label: "Local (ONNX)" },
+            { value: "local", label: "Local (Edge ONNX)" },
             { value: "server", label: "Serveur (API)" },
           ]}
         />
-      )}
-      <Card>
+        {mode === "local" && !edgeCaps.onnxRuntimeAvailable && (
+          <Text style={[type.small, { color: colors.uncertain }]}>
+            Expo Go ne contient pas ONNX Runtime : utilisez le mode Serveur (API) ici, ou compilez l’APK EAS pour
+            l’Edge hors-ligne (Image / Vidéo / Audio).
+          </Text>
+        )}
         {selectedFile ? (
           <View style={styles.selectedFile}>
             {selectedFile.mediaType === "image" && selectedFile.uri ? (
@@ -180,18 +175,16 @@ export function MediaScreen({ apiUrl, mode, onChangeMode, status, mediaType, onN
             <Text style={type.small}>Vidéo : MP4, MOV, AVI (500 Mo maximum)</Text>
           </View>
         )}
-        {isLocalImage && (
-          <Text style={type.small}>Exécution locale ONNX sur l’appareil (fonctionne sans serveur).</Text>
-        )}
-        {needsServer && (
-          <Text style={[type.small, { color: colors.uncertain }]}>
-            L’analyse {TYPE_LABELS[effectiveMediaType].toLowerCase()} nécessite le serveur API. Basculez en mode « Serveur (API) ».
-          </Text>
-        )}
-        {unavailable && (
+        {unavailable && mode === "server" && (
           <Text style={[type.small, { color: colors.uncertain }]}>
             Le modèle {TYPE_LABELS[selectedFile.mediaType].toLowerCase()} n’est pas installé sur ce serveur :
             l’analyse échouera tant qu’il manque.
+          </Text>
+        )}
+        {unavailable && mode === "local" && edgeCaps.onnxRuntimeAvailable && selectedFile.mediaType === "audio" && (
+          <Text style={[type.small, { color: colors.uncertain }]}>
+            Le Student audio ONNX (audio_student_int8.onnx) n’est pas encore embarqué : lancez la distillation Colab ou
+            basculez sur Serveur (XLS-R 300M).
           </Text>
         )}
         <ErrorBanner message={error} onRetry={selectedFile ? handleAnalyze : undefined} />
@@ -202,18 +195,11 @@ export function MediaScreen({ apiUrl, mode, onChangeMode, status, mediaType, onN
           onPress={handlePickFile}
           disabled={loading}
         />
-        {selectedFile && needsServer ? (
-          <Button title="Basculer vers Serveur (API)" onPress={() => onChangeMode("server")} />
-        ) : selectedFile ? (
+        {selectedFile && (
           <Button title={loading ? "Analyse en cours" : "Analyser le fichier"} icon="search" onPress={handleAnalyze} loading={loading} />
-        ) : null}
+        )}
       </Card>
-      {loading && (
-        <LoadingCard
-          title="Analyse du fichier"
-          body={isLocalImage ? "Calcul ONNX local en cours sur l’appareil." : "L’envoi puis le calcul peuvent prendre plusieurs secondes."}
-        />
-      )}
+      {loading && <LoadingCard title="Analyse du fichier" body="L’envoi puis le calcul peuvent prendre plusieurs secondes." />}
     </>
   );
 }

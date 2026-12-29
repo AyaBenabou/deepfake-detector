@@ -20,15 +20,8 @@ import re
 import threading
 from typing import Any
 
-from .fusion import build_response
 
-
-BACKEND_DIR = Path(__file__).resolve().parent.parent
-MODEL_DIR_CANDIDATES = (
-    BACKEND_DIR / "weights" / "text_detector",
-    BACKEND_DIR / "models" / "detecteur AI dans les texte",
-)
-MODEL_DIR = MODEL_DIR_CANDIDATES[0]
+MODEL_DIR = Path(__file__).resolve().parent.parent / "models" / "detecteur AI dans les texte"
 TEXT_MODEL_NAME = "TF-IDF + régression logistique"
 TEXT_MODEL_FILE = "modele_tfidf.joblib"
 REQUIRED_FILES = (TEXT_MODEL_FILE, "config_detector.json", "detector.py")
@@ -48,29 +41,23 @@ class TextModelUnavailableError(Exception):
     """Raised when the text model or one of its dependencies cannot be loaded."""
 
 
-def _resolve_model_dir() -> Path | None:
-    for candidate in MODEL_DIR_CANDIDATES:
-        if all((candidate / name).is_file() for name in REQUIRED_FILES):
-            return candidate
-    return None
-
-
 def text_model_path() -> Path | None:
-    model_dir = _resolve_model_dir()
-    return model_dir / TEXT_MODEL_FILE if model_dir is not None else None
+    if all((MODEL_DIR / name).is_file() for name in REQUIRED_FILES):
+        return MODEL_DIR / TEXT_MODEL_FILE
+    return None
 
 
 @lru_cache(maxsize=1)
 def _load_detector() -> tuple[Any, Any]:
     """Return (detector module, AITextDetector) from the trained model folder."""
-    model_dir = _resolve_model_dir()
-    if model_dir is None:
+    if text_model_path() is None:
         raise TextModelUnavailableError(f"Modèle texte manquant : {TEXT_MODEL_FILE}")
     try:
-        spec = importlib.util.spec_from_file_location("ai_text_detector", model_dir / "detector.py")
+        # The folder name contains spaces, so it cannot be imported as a package.
+        spec = importlib.util.spec_from_file_location("ai_text_detector", MODEL_DIR / "detector.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        return module, module.AITextDetector(model_dir)
+        return module, module.AITextDetector(MODEL_DIR)
     except Exception as exc:
         raise TextModelUnavailableError(
             "Impossible de charger le modèle texte. Vérifiez que scikit-learn et joblib sont installés."
@@ -83,7 +70,10 @@ def load_detector() -> tuple[Any, Any]:
 
 
 def _lower_with_offsets(text: str) -> tuple[str, list[int]]:
-    """Lowercase ``text`` and map every resulting character to its source index."""
+    """Lowercase ``text`` and map every resulting character to its source index.
+
+    A few characters (such as "İ") become longer once lowercased.
+    """
     offsets = [index for index, char in enumerate(text) for _ in char.lower()]
     return text.lower(), offsets
 
@@ -107,6 +97,7 @@ def _char_ngrams(lowered: str, vectorizer: Any) -> dict[str, list[list[int]]]:
         for start in range(len(lowered) - size + 1):
             term = lowered[start : start + size]
             if term in vectorizer.vocabulary_:
+                # Credit visible characters only: spaces are never highlighted.
                 occurrences[term].append([start + i for i, char in enumerate(term) if not char.isspace()])
     return occurrences
 
@@ -198,14 +189,6 @@ def _score_to_label(score: float, config: dict[str, Any]) -> str:
     return "incertain"
 
 
-def _score_to_verdict(score: float, config: dict[str, Any]) -> str:
-    if score >= config["seuil_ia"]:
-        return "genere"
-    if score <= config["seuil_humain"]:
-        return "reel"
-    return "incertain"
-
-
 def _build_summary(label: str, explanation: dict[str, Any]) -> str:
     """Describe the measured contributions; every quoted term comes from the model."""
 
@@ -235,20 +218,6 @@ def text_limits() -> dict[str, int]:
     return {"min_words": detector.config["longueur_min_mots"], "max_chars": MAX_TEXT_CHARS}
 
 
-def is_ready() -> bool:
-    return bool(text_limits())
-
-
-def model_status() -> list[dict[str, Any]]:
-    return [
-        {
-            "name": TEXT_MODEL_NAME,
-            "available": is_ready(),
-            "file": TEXT_MODEL_FILE,
-        }
-    ]
-
-
 def predict_text(raw_text: str) -> dict[str, Any]:
     """Classify a text and return the common JSON contract plus its explanation."""
     if not raw_text.strip():
@@ -265,23 +234,17 @@ def predict_text(raw_text: str) -> dict[str, Any]:
 
     score = float(detector.modele.predict_proba([text])[0, 1])
     label = _score_to_label(score, detector.config)
-    verdict = _score_to_verdict(score, detector.config)
     explanation = explain(text, detector.modele)
-    fiabilite = "elevee" if word_count >= 120 else ("moyenne" if word_count >= minimum else "faible")
 
-    return build_response(
-        modalite="text",
-        score=score,
-        fiabilite=fiabilite,
-        heatmap=None,
-        segments=[],
-        explication=_build_summary(label, explanation),
-        stub=False,
-        confidence=max(score, 1 - score),
-        word_count=word_count,
-        thresholds={"human": detector.config["seuil_humain"], "ai": detector.config["seuil_ia"]},
-        explanation=_round_floats(explanation),
-        models={TEXT_MODEL_NAME: score},
-        label_override=label,
-        verdict_override=verdict,
-    )
+    return {
+        "media_type": "text",
+        "score": round(score, 4),
+        # Probability of the most likely class. This is a confidence, not an explanation.
+        "confidence": round(max(score, 1 - score), 4),
+        "label": label,
+        "thresholds": {"human": detector.config["seuil_humain"], "ai": detector.config["seuil_ia"]},
+        "explication": _build_summary(label, explanation),
+        "explanation": _round_floats(explanation),
+        "word_count": word_count,
+        "models": {TEXT_MODEL_NAME: round(score, 4)},
+    }

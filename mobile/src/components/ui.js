@@ -118,7 +118,7 @@ export function EmptyState({ title, body, children }) {
   );
 }
 
-/** Placeholder shown while an analysis runs. It carries no progress value on purpose. */
+/** Placeholder shown while the server works. It carries no progress value on purpose. */
 export function LoadingCard({ title, body }) {
   const pulse = useRef(new Animated.Value(1)).current;
   const reduced = useReducedMotion();

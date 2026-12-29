@@ -1,33 +1,28 @@
 {
-  "name": "synthscan-mobile",
+  "name": "deepfake-detector-mobile",
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "start": "node scripts/detect-ip.js && expo start",
-    "android": "node scripts/detect-ip.js && expo run:android",
-    "web": "node scripts/detect-ip.js && expo start --web",
-    "test": "node scripts/test-local.js",
-    "postinstall": "node scripts/postinstall.js",
-    "ios": "node scripts/detect-ip.js && expo run:ios"
+    "start": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios"
   },
   "dependencies": {
-    "@expo/metro-runtime": "~4.0.1",
     "buffer": "^6.0.3",
-    "expo": "~52.0.37",
-    "expo-asset": "~11.0.5",
-    "expo-constants": "~17.0.8",
-    "expo-document-picker": "~13.0.3",
-    "expo-file-system": "~18.0.12",
-    "expo-image-manipulator": "~13.0.6",
-    "expo-status-bar": "~2.0.1",
+    "expo": "^58.1.1",
+    "expo-asset": "~58.0.21",
+    "expo-constants": "~58.0.16",
+    "expo-document-picker": "~58.0.5",
+    "expo-file-system": "~58.0.16",
+    "expo-image-manipulator": "~58.0.16",
+    "expo-status-bar": "~58.0.5",
+    "expo-video-thumbnails": "~58.0.3",
     "jpeg-js": "^0.4.4",
-    "onnxruntime-react-native": "1.24.3",
-    "onnxruntime-web": "^1.21.0",
-    "react": "18.3.1",
-    "react-dom": "18.3.1",
-    "react-native": "0.76.7",
-    "react-native-safe-area-context": "4.12.0",
-    "react-native-web": "~0.19.13"
+    "onnxruntime-react-native": "^1.24.3",
+    "onnxruntime-web": "^1.31.1",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-safe-area-context": "~5.11.1"
   },
   "private": true
 }

@@ -1,6 +1,6 @@
 """Checks that image, audio and video explanations come from the models.
 
-Run from backend/: python -m unittest discover -s tests
+Run from backend/: python -m unittest discover tests
 Audio tests build the network with random weights: they verify the mathematics of the
 explanation, which does not depend on the training, without needing the checkpoint.
 """
@@ -20,8 +20,8 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from models import audio_model as audio, image_model as image, video_model as video  # noqa: E402
-from models.attribution import overlay, supporting_cells  # noqa: E402
+from services import audio, image, video  # noqa: E402
+from services.attribution import overlay, supporting_cells  # noqa: E402
 
 
 def decode(picture: str) -> np.ndarray:
@@ -51,6 +51,7 @@ class Overlay(unittest.TestCase):
 
 class VideoPipeline(unittest.TestCase):
     def write_video(self, folder: str, count: int) -> str:
+        """Each frame has its own grey level, so that a frame can be recognised once decoded."""
         path = str(Path(folder) / "clip.avi")
         writer = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
         for index in range(count):
@@ -71,7 +72,6 @@ class VideoPipeline(unittest.TestCase):
             self.assertAlmostEqual(frame.mean(), time * 10 * 2, delta=2)
             self.assertAlmostEqual(frame.mean(), other.mean(), delta=1)
 
-    @unittest.skipIf(video.checkpoint_paths()["YuNet (visages)"] is None, "détecteur YuNet non installé")
     def test_video_without_face_is_refused_instead_of_scored(self):
         with (
             tempfile.TemporaryDirectory() as folder,
@@ -116,23 +116,28 @@ class VideoPipeline(unittest.TestCase):
 
 class AudioExplanation(unittest.TestCase):
     def test_influence_is_the_measured_change_and_padding_is_flagged(self):
+        class _DummyWaveformModel(torch.nn.Module):
+            def forward(self, wavs: torch.Tensor) -> torch.Tensor:
+                # Reads energy of the first half-second strongly + weak energy elsewhere
+                return (wavs[:, :8000].abs().mean(dim=1) * 4.0) - 0.5
+
         torch.manual_seed(0)
-        network = audio.AudioDeepfakeDetector().eval()
+        network = _DummyWaveformModel().eval()
         sound = torch.randn(int(1.5 * audio.TARGET_SR)) * 0.1
         with (
-            mock.patch.object(audio, "load_audio_model", return_value=network),
+            mock.patch.object(audio, "load_audio_model", return_value=(network, 0.5)),
             mock.patch.object(audio, "load_waveform", return_value=(sound, 1.5)),
         ):
             explanation = audio.predict_audio("unused.wav")["explanation"]
 
-        spec = audio._waveform_to_log_mel(audio._slice_windows(sound)[0][2])
-        hidden = spec.clone()
-        hidden[:, :, :16] = 0
+        chunk = audio._normalize_window(audio._slice_windows(sound)[0][2])
+        hidden = chunk.clone()
+        hidden[:8000] = 0.0
         with torch.inference_mode():
-            expected = float(network(spec[None])[0] - network(hidden[None])[0])
+            expected = float(network(chunk[None])[0] - network(hidden[None])[0])
         self.assertAlmostEqual(explanation["times"][0]["contribution"], expected, places=3)
         self.assertEqual([t["padding"] for t in explanation["times"]], [False] * 3 + [True] * 5)
-        self.assertEqual(len(explanation["bands"]), 8)
+        self.assertEqual(len(explanation["bands"]), audio.FREQ_BANDS)
         self.assertAlmostEqual(explanation["bands"][-1]["hz_max"], 8000, delta=1)
 
 

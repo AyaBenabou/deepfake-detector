@@ -19,7 +19,7 @@ export function HistoryScreen({ history, onOpen, onClear, onNavigate }) {
         <ModuleIntro
           label={`ARCHIVE / ${String(MAX_HISTORY).padStart(2, "0")}`}
           title="Historique"
-          body="Retrouvez vos dernières analyses enregistrées sur cet appareil."
+          body={`Les ${MAX_HISTORY} dernières analyses sont gardées sur ce téléphone.`}
           icon="history"
         />
         <EmptyState title="Aucune analyse" body="Chaque résultat est gardé ici, sur votre téléphone.">
