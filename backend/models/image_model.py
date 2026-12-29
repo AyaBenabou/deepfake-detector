@@ -15,14 +15,17 @@ Prérequis :
 """
 from __future__ import annotations
 
+from functools import lru_cache
 import base64
 import io
 import math
+import tempfile
 import threading
 from pathlib import Path
 
 import cv2
 import numpy as np
+import onnxruntime as ort
 import timm
 import torch
 import torch.nn as nn
@@ -32,10 +35,36 @@ from PIL import ExifTags, Image, ImageOps, UnidentifiedImageError
 from pytorch_grad_cam.utils.image import show_cam_on_image
 from torchvision import transforms
 
-from .fusion import build_response, verdict_from_score
+from .attribution import build_check, overlay, supporting_cells
+from .fusion import SEUIL_GENERE, SEUIL_REEL, build_response, verdict_from_score
 
-WEIGHTS = Path(__file__).resolve().parent.parent / "weights" / "server_dinov2_l_merged.pt"
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+WEIGHTS = BACKEND_DIR / "weights" / "server_dinov2_l_merged.pt"
+ONNX_CANDIDATES = (
+    BACKEND_DIR / "weights" / "mobile_detector_int8.onnx",
+    BACKEND_DIR / "models" / "mobile_detector_int8.onnx",
+    BACKEND_DIR.parent / "mobile" / "assets" / "models" / "mobile_detector_int8.onnx",
+)
+MODEL_PATH = ONNX_CANDIDATES[0]
+IMAGE_MODEL_NAME = "Détecteur image INT8"
+ONNX_IMAGE_SIZE = 224
+ONNX_PATCH = 56
+ONNX_STRIDE = 28
+ONNX_CELL = ONNX_STRIDE
+ONNX_MAX_PIXELS = 50_000_000
+ONNX_DISPLAY_SIZE = 512
+_ONNX_MEAN = np.array((0.485, 0.456, 0.406), dtype=np.float32)
+_ONNX_STD = np.array((0.229, 0.224, 0.225), dtype=np.float32)
+_ONNX_LOAD_LOCK = threading.Lock()
 DEVICE = None  # None = auto ("cuda" si dispo, sinon "cpu")
+
+
+class ImageDecodeError(Exception):
+    """Raised when an uploaded image cannot be decoded."""
+
+
+class ImageModelUnavailableError(Exception):
+    """Raised when the fallback ONNX image model is missing or cannot be loaded."""
 
 MEAN = (0.485, 0.456, 0.406)
 STD = (0.229, 0.224, 0.225)
@@ -145,17 +174,149 @@ class ServerDeepfakeDetector(nn.Module):
         return logits
 
 
+def image_model_path() -> Path | None:
+    for candidate in ONNX_CANDIDATES:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+@lru_cache(maxsize=1)
+def _load_onnx_session() -> ort.InferenceSession:
+    path = image_model_path()
+    if path is None:
+        raise ImageModelUnavailableError(f"Modèle image manquant : {MODEL_PATH.name}")
+    try:
+        return ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    except Exception as exc:
+        raise ImageModelUnavailableError(f"Impossible de charger {path.name}.") from exc
+
+
+def load_session() -> ort.InferenceSession:
+    with _ONNX_LOAD_LOCK:
+        return _load_onnx_session()
+
+
+def fake_margin(session: ort.InferenceSession, pixels: np.ndarray) -> float:
+    """Logit(fake) - logit(real) for one [224, 224, 3] image in [0, 1]."""
+    tensor = ((pixels - _ONNX_MEAN) / _ONNX_STD).transpose(2, 0, 1)[None].astype(np.float32)
+    logits = session.run(None, {session.get_inputs()[0].name: tensor})[0][0]
+    return float(logits[FAKE_CLASS] - logits[1 - FAKE_CLASS])
+
+
+def _onnx_probability(margin: float) -> float:
+    return float(1.0 / (1.0 + np.exp(-margin)))
+
+
+def occlusion_map(session: ort.InferenceSession, pixels: np.ndarray, margin: float) -> np.ndarray:
+    """Influence of each cell: mean drop of the margin over the patches hiding it."""
+    size = ONNX_IMAGE_SIZE // ONNX_CELL
+    span = ONNX_PATCH // ONNX_CELL
+    total = np.zeros((size, size))
+    count = np.zeros((size, size))
+    fill = pixels.mean(axis=(0, 1))
+    for row in range(size - span + 1):
+        for column in range(size - span + 1):
+            hidden = pixels.copy()
+            hidden[row * ONNX_CELL : row * ONNX_CELL + ONNX_PATCH, column * ONNX_CELL : column * ONNX_CELL + ONNX_PATCH] = fill
+            drop = margin - fake_margin(session, hidden)
+            total[row : row + span, column : column + span] += drop
+            count[row : row + span, column : column + span] += 1
+    return total / count
+
+
+def _open_image_path(path: str | Path) -> Image.Image:
+    try:
+        with Image.open(path) as source:
+            if source.width * source.height > ONNX_MAX_PIXELS:
+                raise ImageDecodeError("Image trop grande : 50 mégapixels maximum.")
+            return ImageOps.exif_transpose(source).convert("RGB")
+    except ImageDecodeError:
+        raise
+    except Exception as exc:
+        raise ImageDecodeError("Impossible de décoder cette image. Utilisez un fichier JPG, PNG ou WEBP.") from exc
+
+
+def _onnx_score_to_label(score: float) -> str:
+    if score >= SEUIL_GENERE:
+        return "probablement généré"
+    if score <= SEUIL_REEL:
+        return "probablement réel"
+    return "incertain"
+
+
+def predict_image(path: str | Path, filename: str | None = None) -> dict:
+    """Fallback inference using mobile_detector_int8.onnx explained by occlusion."""
+    session = load_session()
+    image = _open_image_path(path)
+    resized = image.resize((ONNX_IMAGE_SIZE, ONNX_IMAGE_SIZE), Image.Resampling.BICUBIC)
+    pixels = np.asarray(resized, dtype=np.float32) / 255.0
+
+    margin = fake_margin(session, pixels)
+    score = _onnx_probability(margin)
+    towards_ai = score >= 0.5
+    influence = occlusion_map(session, pixels, margin)
+
+    cells = supporting_cells(influence, towards_ai)
+    masked = pixels.copy()
+    masked[np.kron(cells, np.ones((ONNX_CELL, ONNX_CELL), dtype=bool))] = pixels.mean(axis=(0, 1))
+    score_after = _onnx_probability(fake_margin(session, masked))
+
+    display = image.copy()
+    display.thumbnail((ONNX_DISPLAY_SIZE, ONNX_DISPLAY_SIZE))
+    heatmap_b64 = overlay(np.asarray(display), influence, float(np.abs(influence).max()))
+    fiabilite = _fiabilite_image(image.width, image.height)
+
+    return build_response(
+        modalite="image",
+        score=score,
+        fiabilite=fiabilite,
+        heatmap=heatmap_b64,
+        explication=(
+            "Chaque zone de l'image a été masquée tour à tour pour mesurer son effet sur la réponse du modèle "
+            "(fallback ONNX INT8 : poids serveur DINOv2-Large absents)."
+        ),
+        explanation={
+            "method": "occlusion",
+            "unit": "log-odds",
+            "heatmaps": [
+                {
+                    "image": heatmap_b64,
+                    "mime": "image/jpeg",
+                    "width": display.width,
+                    "height": display.height,
+                }
+            ],
+            "check": build_check(score, score_after, cells, towards_ai),
+        },
+        thresholds={"human": SEUIL_REEL, "ai": SEUIL_GENERE},
+        stub=False,
+        width=image.width,
+        height=image.height,
+        models={IMAGE_MODEL_NAME: score},
+        device="cpu",
+        filename=filename,
+        label_override=_onnx_score_to_label(score),
+    )
+
+
 def is_ready() -> bool:
-    return WEIGHTS.exists()
+    return WEIGHTS.exists() or image_model_path() is not None
 
 
 def model_status() -> list[dict]:
+    onnx_path = image_model_path()
     return [
         {
             "name": "DINOv2-Large-RINE",
             "available": WEIGHTS.exists(),
             "file": WEIGHTS.name,
-        }
+        },
+        {
+            "name": IMAGE_MODEL_NAME,
+            "available": onnx_path is not None,
+            "file": onnx_path.name if onnx_path else MODEL_PATH.name,
+        },
     ]
 
 
@@ -449,6 +610,27 @@ def _build_explanation(
 
 
 def analyze(data: bytes, filename: str | None = None) -> dict:
+    if not WEIGHTS.exists():
+        if image_model_path() is None:
+            raise HTTPException(
+                503,
+                f"Aucun modèle image disponible ({WEIGHTS.name} et {MODEL_PATH.name} absents).",
+            )
+        suffix = Path(filename or "upload.jpg").suffix.lower() or ".jpg"
+        temp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(prefix="df-image-", suffix=suffix, delete=False) as tmp:
+                tmp.write(data)
+                temp_path = Path(tmp.name)
+            return predict_image(temp_path, filename=filename)
+        except ImageDecodeError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except ImageModelUnavailableError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+
     try:
         img = Image.open(io.BytesIO(data))
         img = ImageOps.exif_transpose(img).convert("RGB")
@@ -534,14 +716,30 @@ def analyze(data: bytes, filename: str | None = None) -> dict:
         "metadata": meta,
     }
 
+    heatmap_b64 = base64.b64encode(buf.getvalue()).decode()
+
     return build_response(
         modalite="image",
         score=score,
         fiabilite=fiabilite,
-        heatmap=base64.b64encode(buf.getvalue()).decode(),
+        heatmap=heatmap_b64,
         explication=explication,
+        explanation={
+            "method": "gradcam",
+            "heatmaps": [
+                {
+                    "image": heatmap_b64,
+                    "mime": "image/png",
+                    "width": disp.width,
+                    "height": disp.height,
+                }
+            ],
+        },
+        thresholds={"human": SEUIL_REEL, "ai": SEUIL_GENERE},
         forensics=forensics,
         stub=False,
+        width=img.width,
+        height=img.height,
         models={"DINOv2-Large-RINE": score},
         device=str(device),
         filename=filename,

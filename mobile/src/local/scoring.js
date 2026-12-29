@@ -66,16 +66,21 @@ export function buildLocalResult({
   stub = false,
 }) {
   const clamped = Math.max(0, Math.min(1, Number(score) || 0));
+  const rounded = Math.round(clamped * 10000) / 10000;
   return {
     modalite,
-    score: Math.round(clamped * 10000) / 10000,
+    media_type: modalite,
+    score: rounded,
     verdict: verdictFromScore(clamped),
     label: labelFromScore(clamped),
+    thresholds: { human: SEUIL_REEL, ai: SEUIL_GENERE },
     fiabilite,
     heatmap,
     segments,
+    segments_suspects: [],
     explication,
     stub,
     execution: "local",
+    models: modalite === "image" && !stub ? { "Mobile-ONNX-INT8": rounded } : {},
   };
 }

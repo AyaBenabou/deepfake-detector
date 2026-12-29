@@ -12,3 +12,7 @@ onnxruntime
 opencv-python-headless
 librosa
 soundfile
+scikit-learn==1.6.1
+joblib
+openvino>=2026.4,<2027
+safetensors

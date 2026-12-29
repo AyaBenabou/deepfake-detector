@@ -1,11 +1,13 @@
-# SynthScan — Détecteur de deepfakes multimodal (Image, Vidéo & Audio)
+# SynthScan — Détecteur de deepfakes multimodal (Texte, Image, Audio & Vidéo)
 
-Application minimaliste et modulaire à **double mode d'exécution** :
-- **Mode Local (par défaut pour les images)** : l'application exécute `effb0_faces.onnx` directement sur l'appareil (navigateur via `onnxruntime-web` WASM hors-ligne, ou Android/iOS via `onnxruntime-react-native`), avec calcul local du score **et** de la carte de chaleur CAM — **sans aucun serveur**.
-- **Mode Serveur (API FastAPI)** : envoi stateless vers l'API REST FastAPI (`POST /analyze`) pour les 3 modalités :
-  - **Image** : EfficientNet-B0 (`effb0_faces.pt`) + Grad-CAM
-  - **Vidéo** : ensemble EfficientNet-B0 (`efficientnet_b0_best.pt`) + ResNet50 (`resnet50_best.pt`) sur 16 frames OpenCV
-  - **Audio** : ResNet-18 sur spectrogrammes Log-Mel 16 kHz / fenêtres de 4s (`best_audio_model.pth`)
+Application modulaire à **double mode d'exécution** pour les images (local ONNX hors-ligne ou serveur FastAPI) et **4 modalités** côté serveur avec explicabilité (XAI) :
+
+- **Texte** : TF-IDF (mots 1-2 grammes + caractères 3-5 grammes) + régression logistique (`backend/weights/text_detector/`), avec contributions exactes par mot et par phrase.
+- **Image** :
+  - **Mode Serveur** : **DINOv2-Large-RINE** (`backend/weights/server_dinov2_l_merged.pt`) + Grad-CAM ViT mi-profondeur + métadonnées EXIF/C2PA/FFT. Fallback automatique sur `mobile_detector_int8.onnx` + occlusion si les poids DINOv2 (1,2 Go) sont absents.
+  - **Mode Local (appareil)** : `mobile/assets/models/mobile_detector_int8.onnx` exécuté via `onnxruntime-web` (WASM hors-ligne) ou `onnxruntime-react-native` (Android/iOS natif).
+- **Audio** : ResNet-18 sur spectrogrammes Log-Mel 16 kHz / fenêtres de 4 s (`backend/weights/best_audio_model.pth`) + occlusion par demi-seconde et par bande de fréquences avec contre-épreuve.
+- **Vidéo** : **YuNet** (détection et alignement des visages) + **GenD CLIP ViT-L/14** (OpenVINO, `backend/weights/gend_head.json`) + occlusion 4×4 avec contre-épreuve.
 
 ---
 
@@ -16,91 +18,72 @@ audio/
 └── 01_exploration_audio_deepfake.py   # Script d'entraînement / évaluation ResNet-18 Log-Mel
 
 backend/
-├── main.py                            # API REST stateless (/health, /api/status, /analyze, /analyze/{modality}, /api/audio|video/analyze)
-├── export_onnx.py                     # Convertit weights/effb0_faces.pt -> mobile/assets/models/effb0_faces.onnx
+├── main.py                            # API REST stateless (/health, /api/status, /api/text|image|audio|video/analyze, /analyze, /api/analyze)
+├── export_onnx.py                     # Export PyTorch -> ONNX
 ├── requirements.txt
+├── scripts/
+│   ├── install_video_model.py         # Télécharge YuNet + GenD CLIP ViT-L/14 et exporte en OpenVINO
+│   └── evaluate_video.py              # Évalue le modèle vidéo sur des dossiers réel/faux
+├── tests/
+│   ├── test_text.py                   # Vérifie l'exactitude mathématique des explications texte
+│   └── test_explanations.py           # Vérifie les cartes d'occlusion image/audio/vidéo
 ├── weights/
-│   ├── effb0_faces.pt                 # Modèle image (EfficientNet-B0 timm, 2 classes)
-│   ├── efficientnet_b0_best.pt        # Modèle vidéo #1 (torchvision EfficientNet-B0, 1 logit)
-│   ├── resnet50_best.pt               # Modèle vidéo #2 (torchvision ResNet50, 1 logit)
-│   └── best_audio_model.pth           # Modèle audio (ResNet-18 1 canal, à placer localement)
+│   ├── text_detector/                 # Modèle texte FR (modele_tfidf.joblib, config_detector.json, detector.py)
+│   ├── gend_head.json                 # Couche finale GenD réentraînée sur DFDC
+│   ├── effb0_faces.pt                 # Modèle image léger (export ONNX)
+│   ├── server_dinov2_l_merged.pt      # Poids serveur DINOv2-Large (non versionné, >100 Mo)
+│   ├── gend_clip_l14.xml/.bin         # Modèle vidéo OpenVINO (installé par script, non versionné)
+│   ├── face_detection_yunet.onnx      # Détecteur de visages YuNet (installé par script, non versionné)
+│   └── best_audio_model.pth           # Modèle audio ResNet-18 (non versionné)
 └── models/
-    ├── fusion.py                      # Règle des 3 bandes + format JSON commun
-    ├── image_model.py                 # EfficientNet-B0 + Grad-CAM
-    ├── video_model.py                 # Ensemble EfficientNet-B0 + ResNet50 (16 frames OpenCV)
-    └── audio_model.py                 # ResNet-18 Log-Mel 16 kHz + découpage par fenêtres de 4s
+    ├── fusion.py                      # Scoring 3 bandes + format JSON commun (modalite / media_type)
+    ├── attribution.py                 # Cartes d'occlusion signées et contre-épreuves
+    ├── text_model.py                  # Détection texte + contributions linéaires exactes
+    ├── image_model.py                 # DINOv2-Large-RINE + fallback mobile_detector_int8.onnx (occlusion)
+    ├── audio_model.py                 # ResNet-18 Log-Mel + occlusion temporelle/fréquentielle
+    ├── gend.py                        # Définition PyTorch de GenD CLIP ViT-L/14
+    └── video_model.py                 # YuNet + GenD OpenVINO + occlusion 4×4
 
-mobile/
-├── App.js                             # Écran unique minimal (image / vidéo / audio)
-├── app.json / metro.config.js         # Config Expo + support assets .onnx + plugin ORT natif
-├── assets/models/
-│   └── effb0_faces.onnx               # Modèle image embarqué (logits + carte CAM)
-├── public/ort/                        # Runtime WASM copié par npm install (100 % hors-ligne)
+mobile/                                # Application Expo 52 (React 18 / RN 0.76)
+├── App.js                             # Navigation multi-écrans (Accueil, Texte, Média, Historique, Réglages)
+├── assets/models/                     # Modèles ONNX embarqués (effb0_faces.onnx, mobile_detector_int8.onnx)
 └── src/
-    ├── config.js                      # Mode par défaut ("local") et URL serveur
-    ├── analyze.js                     # Routeur unique : local (appareil) vs serveur (API)
-    ├── api.js                         # Client REST stateless (mode Serveur)
-    ├── local/                         # Moteur ONNX embarqué (image)
-    └── components/
-        ├── ModeBar.js                 # Bascule Local (appareil) / Serveur (API)
-        ├── MediaPicker.js             # Sélection média (image / vidéo / audio) + aperçu
-        └── ResultCard.js              # Verdict 3 bandes, score, détails par modèle, heatmap et segments
+    ├── api.js / config.js / analyze.js / storage.js / theme.js
+    ├── local/                         # Inférence ONNX locale (web + natif)
+    ├── components/                    # Icon, HistoryRow, ResultView, ui
+    └── screens/                       # HomeScreen, TextScreen, MediaScreen, HistoryScreen, SettingsScreen
 ```
 
 ---
 
-## 1. Utiliser l'app en Full Local (images, sans serveur)
+## Démarrer le backend
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# Installer YuNet + GenD CLIP ViT-L/14 (une fois par machine, ~1,2 Go téléchargé) :
+.\.venv\Scripts\python.exe scripts/install_video_model.py
+# Lancer l'API :
+.\.venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+Tests unitaires :
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+> **Formats audio :** `WAV`, `MP3`, `OGG`, `OPUS` et `FLAC` sont décodés nativement via `soundfile`. Pour `M4A` / `AAC`, installez `ffmpeg`.
+
+---
+
+## Démarrer l'application mobile (Expo 52)
 
 ```powershell
 cd mobile
 npm install
+npm run start     # Expo Go / Dev Client
+npm run web       # Web (mode Local ONNX hors-ligne disponible)
+npm run test      # Test du moteur de scoring local
 ```
-
-- **Sur navigateur web (100 % local, hors-ligne)** :
-  ```powershell
-  npm run web
-  ```
-- **Générer un `.apk` Android sans Android Studio (EAS Build)** :
-  ```powershell
-  npm install -g eas-cli
-  cd mobile
-  eas login
-  eas build -p android --profile preview
-  ```
-- **Sur Android en local** :
-  ```powershell
-  npm run android
-  ```
-
----
-
-## 2. Mode Serveur API REST (Image + Vidéo + Audio)
-
-1. Installe les dépendances Python :
-   ```powershell
-   cd backend
-   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-   ```
-2. Vérifie les checkpoints dans `backend/weights/` :
-   - `effb0_faces.pt` (image) — déjà présent
-   - `efficientnet_b0_best.pt` et `resnet50_best.pt` (vidéo) — déjà présents
-   - `best_audio_model.pth` (audio) — généré par `audio/01_exploration_audio_deepfake.py` (à placer dans `backend/weights/`)
-3. Lance le serveur FastAPI :
-   ```powershell
-   cd backend
-   .\.venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 8000
-   ```
-4. Dans l'app mobile/web, bascule sur l'onglet **Serveur (API)** et renseigne l'URL (`http://localhost:8000` sur web, IP LAN ou URL distante sur téléphone).
-
-> **Formats audio :** `WAV`, `MP3`, `OGG`, `OPUS` et `FLAC` sont décodés nativement via `soundfile`. Pour `M4A` / `AAC`, installez `ffmpeg` sur le serveur.
-
----
-
-## 3. Ré-exporter le modèle image `.pt` vers ONNX
-
-```powershell
-cd backend
-.\.venv\Scripts\python.exe export_onnx.py
-```
-
-Cela régénère `mobile/assets/models/effb0_faces.onnx` (sorties `logits` + `cam` 7×7) et vérifie l'équivalence numérique PyTorch vs ONNX Runtime.

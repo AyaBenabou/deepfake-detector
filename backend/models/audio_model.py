@@ -1,4 +1,4 @@
-"""Modèle AUDIO : ResNet-18 sur spectrogrammes Log-Mel 16 kHz.
+"""Modèle AUDIO : ResNet-18 sur spectrogrammes Log-Mel 16 kHz + explicabilité par occlusion.
 
 Correspond exactement au prétraitement et à l'architecture de
 ``audio/01_exploration_audio_deepfake.py`` :
@@ -8,6 +8,7 @@ Correspond exactement au prétraitement et à l'architecture de
     banc de filtres non normalisé, puissance -> dB via 10 * log10(clamp(x, 1e-10)))
   - Normalisation z-score par fenêtre : (x - mean) / (std + 1e-6)
   - ResNet-18 adapté à 1 canal en entrée et 1 logit en sortie (Real=0, Fake=1)
+  - Explicabilité : occlusion par demi-seconde et par bande de fréquences + contre-épreuve
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import tempfile
 import threading
 from typing import Any
 
+import cv2
 import librosa
 import numpy as np
 import soundfile as sf
@@ -26,7 +28,8 @@ from fastapi import HTTPException
 from torch import nn
 from torchvision import models
 
-from .fusion import SEUIL_GENERE, build_response, verdict_from_score
+from .attribution import build_check, overlay, supporting_cells
+from .fusion import SEUIL_GENERE, SEUIL_REEL, build_response, verdict_from_score
 
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -39,6 +42,7 @@ MAX_SAMPLES = TARGET_SR * DURATION_SEC  # 64 000 échantillons
 N_FFT = 1024
 HOP_LENGTH = 512
 N_MELS = 128
+SLICES = 8  # 8 × 0.5 s et 8 bandes de fréquences
 
 INFERENCE_LOCK = threading.Lock()
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -101,12 +105,7 @@ def model_status() -> list[dict[str, Any]]:
 
 @lru_cache(maxsize=1)
 def _htk_mel_filterbank() -> torch.Tensor:
-    """Build the exact HTK Mel filterbank used by torchaudio.transforms.MelSpectrogram.
-
-    torchaudio defaults: f_min=0.0, f_max=sr/2, n_mels=128, mel_scale='htk', norm=None.
-    Computing it in pure PyTorch keeps inference identical to the Colab notebook
-    without requiring a platform-specific torchaudio binary.
-    """
+    """Build the exact HTK Mel filterbank used by torchaudio.transforms.MelSpectrogram."""
     n_freqs = N_FFT // 2 + 1
     all_freqs = torch.linspace(0.0, TARGET_SR / 2.0, n_freqs)
 
@@ -122,11 +121,11 @@ def _htk_mel_filterbank() -> torch.Tensor:
     f_pts = mel_to_hz(m_pts)
     f_diff = f_pts[1:] - f_pts[:-1]
 
-    slopes = f_pts.unsqueeze(0) - all_freqs.unsqueeze(1)  # (n_freqs, n_mels + 2)
+    slopes = f_pts.unsqueeze(0) - all_freqs.unsqueeze(1)
     zero = torch.zeros(1)
     down_slopes = (-slopes[:, :-2]) / f_diff[:-1]
     up_slopes = slopes[:, 2:] / f_diff[1:]
-    fb = torch.maximum(zero, torch.minimum(down_slopes, up_slopes))  # (n_freqs, n_mels)
+    fb = torch.maximum(zero, torch.minimum(down_slopes, up_slopes))
     return fb
 
 
@@ -149,9 +148,8 @@ def _waveform_to_log_mel(segment: torch.Tensor) -> torch.Tensor:
         onesided=True,
         return_complex=True,
     )
-    power_spec = stft.abs().pow(2.0)  # (n_freqs, time)
-    mel_spec = torch.matmul(_htk_mel_filterbank().T, power_spec)  # (n_mels, time)
-    # Matches torchaudio.transforms.AmplitudeToDB(stype='power', top_db=None)
+    power_spec = stft.abs().pow(2.0)
+    mel_spec = torch.matmul(_htk_mel_filterbank().T, power_spec)
     log_spec = 10.0 * torch.log10(torch.clamp(mel_spec, min=1e-10))
     log_spec = (log_spec - log_spec.mean()) / (log_spec.std() + 1e-6)
     return log_spec.unsqueeze(0)
@@ -200,7 +198,6 @@ def load_waveform(audio_path: str | Path) -> tuple[torch.Tensor, float]:
     waveform_np: np.ndarray | None = None
     sample_rate: int | None = None
 
-    # 1. Try soundfile first (fast, native support for WAV, FLAC, OGG, OPUS, MP3)
     try:
         data, sr = sf.read(path_str, dtype="float32", always_2d=False)
         waveform_np = np.asarray(data, dtype=np.float32)
@@ -210,7 +207,6 @@ def load_waveform(audio_path: str | Path) -> tuple[torch.Tensor, float]:
     except Exception:
         waveform_np = None
 
-    # 2. Fallback to librosa (handles additional formats when audioread/ffmpeg is available)
     if waveform_np is None:
         try:
             waveform_np, sr = librosa.load(path_str, sr=TARGET_SR, mono=True)
@@ -243,7 +239,6 @@ def _slice_windows(waveform: torch.Tensor) -> list[tuple[float, float, torch.Ten
     for start in range(0, total_samples, MAX_SAMPLES):
         end = min(start + MAX_SAMPLES, total_samples)
         chunk = waveform[start:end]
-        # Ignore tiny trailing remnants (< 0.5s) unless it is the only chunk
         if chunk.shape[0] < TARGET_SR // 2 and windows:
             break
         if chunk.shape[0] < MAX_SAMPLES:
@@ -266,9 +261,11 @@ def _build_explanation(score: float, segments: list[dict[str, float]]) -> str:
     if verdict == "genere":
         if suspects:
             peak = max(suspects, key=lambda s: s["score"])
+            start = peak.get("t_debut", peak.get("debut", 0.0))
+            end = peak.get("t_fin", peak.get("fin", 0.0))
             base = (
                 f"Anomalies spectrales caractéristiques d'une voix synthétique détectées "
-                f"(pic à {peak['score'] * 100:.1f} % entre {peak['debut']:.1f}s et {peak['fin']:.1f}s)."
+                f"(pic à {peak['score'] * 100:.1f} % entre {start:.1f}s et {end:.1f}s)."
             )
         else:
             base = "Le spectrogramme Log-Mel présente des indices de génération par IA."
@@ -277,6 +274,81 @@ def _build_explanation(score: float, segments: list[dict[str, float]]) -> str:
     else:
         base = "Résultat intermédiaire : certains indices spectraux sont ambigus, vérification humaine conseillée."
     return base + " Estimation probabiliste, pas une preuve absolue."
+
+
+def _band_edges_hz(bands: int) -> list[float]:
+    """Frequency limits (Hz) of ``bands`` equal slices of the HTK mel axis."""
+    top_mel = 2595.0 * np.log10(1.0 + (TARGET_SR / 2.0) / 700.0)
+    return [float(700.0 * (10.0 ** (top_mel * i / bands / 2595.0) - 1.0)) for i in range(bands + 1)]
+
+
+def _window_logits(model: AudioDeepfakeDetector, specs: torch.Tensor) -> torch.Tensor:
+    with torch.inference_mode():
+        return model(specs.to(DEVICE)).reshape(-1).cpu()
+
+
+def _slice_influence(model: AudioDeepfakeDetector, spec: torch.Tensor, logit: float, axis: int) -> np.ndarray:
+    """Drop of the logit when each of the ``SLICES`` parts of ``axis`` is hidden."""
+    hidden = []
+    for part in torch.arange(spec.shape[axis]).tensor_split(SLICES):
+        copy = spec.clone()
+        copy.index_fill_(axis, part, 0.0)
+        hidden.append(copy)
+    return logit - _window_logits(model, torch.stack(hidden)).numpy()
+
+
+def _explain_window(
+    model: AudioDeepfakeDetector, spec: torch.Tensor, logit: float, window: dict[str, float], towards_ai: bool
+) -> dict[str, Any]:
+    """Influence of every half second and of every frequency band of one 4 s window."""
+    by_time = _slice_influence(model, spec, logit, axis=2)
+    by_band = _slice_influence(model, spec, logit, axis=1)
+
+    start = window["t_debut"]
+    step = DURATION_SEC / SLICES
+    padding = [start + i * step >= window["t_fin"] for i in range(SLICES)]
+
+    cells = supporting_cells(by_time, towards_ai)
+    masked = spec.clone()
+    for hide, part in zip(cells, torch.arange(spec.shape[2]).tensor_split(SLICES)):
+        if hide:
+            masked.index_fill_(2, part, 0.0)
+    score_after = float(torch.sigmoid(_window_logits(model, masked.unsqueeze(0)))[0])
+
+    levels = spec[0].numpy()
+    low, high = np.percentile(levels, (2, 99.5))
+    gray = (np.clip((levels - low) / max(high - low, 1e-6), 0, 1) * 255).astype(np.uint8)
+    picture = cv2.resize(np.flipud(gray), (480, 240), interpolation=cv2.INTER_LINEAR)
+    picture = np.repeat(picture[..., None], 3, axis=2)
+
+    edges = _band_edges_hz(SLICES)
+    return {
+        "method": "occlusion",
+        "unit": "log-odds",
+        "window": window,
+        "heatmaps": [
+            {
+                "image": overlay(picture, by_time[None, :], float(np.abs(by_time).max())),
+                "mime": "image/jpeg",
+                "width": 480,
+                "height": 240,
+            }
+        ],
+        "times": [
+            {
+                "t_debut": round(start + i * step, 2),
+                "t_fin": round(start + (i + 1) * step, 2),
+                "contribution": round(float(value), 4),
+                "padding": padding[i],
+            }
+            for i, value in enumerate(by_time)
+        ],
+        "bands": [
+            {"hz_min": round(edges[i]), "hz_max": round(edges[i + 1]), "contribution": round(float(value), 4)}
+            for i, value in enumerate(by_band)
+        ],
+        "check": build_check(window["score"], score_after, cells, towards_ai),
+    }
 
 
 def predict_audio(audio_path: str | Path, filename: str | None = None) -> dict[str, Any]:
@@ -289,25 +361,32 @@ def predict_audio(audio_path: str | Path, filename: str | None = None) -> dict[s
     specs = torch.stack([_waveform_to_log_mel(chunk) for _, _, chunk in windows])
 
     with INFERENCE_LOCK:
-        with torch.inference_mode():
-            logits = model(specs.to(DEVICE))
-            probs = torch.sigmoid(logits).reshape(-1).cpu().tolist()
+        logits = _window_logits(model, specs)
+    probs = torch.sigmoid(logits).tolist()
 
     all_segments = [
-        {"debut": t_start, "fin": t_end, "score": round(float(prob), 4)}
+        {"t_debut": t_start, "t_fin": t_end, "debut": t_start, "fin": t_end, "score": round(float(prob), 4)}
         for (t_start, t_end, _), prob in zip(windows, probs)
     ]
     fake_probability = float(sum(probs) / len(probs))
+    towards_ai = fake_probability >= 0.5
+    key = probs.index(max(probs) if towards_ai else min(probs))
+    with INFERENCE_LOCK:
+        explanation = _explain_window(model, specs[key], float(logits[key]), all_segments[key], towards_ai)
     suspect_segments = [seg for seg in all_segments if seg["score"] >= 0.5]
     fiabilite = _fiabilite_audio(duration_seconds)
+    heatmap_b64 = explanation["heatmaps"][0]["image"] if explanation.get("heatmaps") else None
 
     return build_response(
         modalite="audio",
         score=fake_probability,
         fiabilite=fiabilite,
-        heatmap=None,
-        segments=suspect_segments,
+        heatmap=heatmap_b64,
+        segments=all_segments,
+        segments_suspects=suspect_segments,
         explication=_build_explanation(fake_probability, all_segments),
+        explanation=explanation,
+        thresholds={"human": SEUIL_REEL, "ai": SEUIL_GENERE},
         stub=False,
         duration_seconds=duration_seconds,
         models={"ResNet18-Audio": fake_probability},
