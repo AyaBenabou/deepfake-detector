@@ -18,3 +18,10 @@ Thumbs.db
 
 # Poids serveur volumineux (>100 Mo, hors GitHub)
 backend/weights/server_dinov2_l_merged.pt
+backend/weights/gend_clip_l14.*
+backend/weights/gend_download.part
+backend/weights/face_detection_yunet.onnx
+backend/weights/best_audio_model.pth
+backend/models/gend_clip_l14.*
+backend/models/gend_download.part
+backend/models/face_detection_yunet.onnx
