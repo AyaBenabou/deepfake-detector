@@ -3,6 +3,7 @@
  */
 
 import Constants from "expo-constants";
+import { Platform } from "react-native";
 
 const IMAGE_EXTENSIONS = new Set(["jpg", "jpeg", "png", "webp", "bmp"]);
 const AUDIO_EXTENSIONS = new Set(["wav", "mp3", "ogg", "opus", "flac", "m4a", "aac"]);
@@ -13,12 +14,19 @@ const VIDEO_EXTENSIONS = new Set(["mp4", "mov", "avi"]);
  * the phone already knows an address of this PC that works. Null in a standalone build.
  */
 function detectApiUrl() {
+  if (Platform.OS === "web" && typeof window !== "undefined") {
+    const host = window.location.hostname;
+    const protocol = window.location.protocol === "https:" ? "https" : "http";
+    return host ? `${protocol}://${host}:8000` : null;
+  }
+
   const host = Constants.expoConfig?.hostUri?.split(":")[0];
   return host ? `http://${host}:8000` : null;
 }
 
 export const DETECTED_API_URL = detectApiUrl();
-export const DEFAULT_API_URL = DETECTED_API_URL || "http://192.168.1.25:8000";
+export const DEFAULT_API_URL =
+  DETECTED_API_URL || process.env.EXPO_PUBLIC_API_URL || "http://192.168.1.25:8000";
 
 export function normalizeBaseUrl(rawUrl) {
   return (rawUrl || "").trim().replace(/\/+$/, "");
@@ -88,11 +96,18 @@ export function analyzeText(baseUrl, text) {
 export function analyzeMedia(baseUrl, asset) {
   const url = `${normalizeBaseUrl(baseUrl)}/api/analyze`;
   const formData = new FormData();
-  formData.append("file", {
-    uri: asset.uri,
-    name: asset.name || "media",
-    type: asset.mimeType || "application/octet-stream",
-  });
+  if (Platform.OS === "web") {
+    if (!asset.file) {
+      return Promise.reject(new Error("Impossible de lire le fichier sélectionné dans le navigateur."));
+    }
+    formData.append("file", asset.file, asset.name || "media");
+  } else {
+    formData.append("file", {
+      uri: asset.uri,
+      name: asset.name || "media",
+      type: asset.mimeType || "application/octet-stream",
+    });
+  }
 
   // Use native XMLHttpRequest instead of Expo SDK 58's WinterCG fetch:
   // expo/fetch rejects React Native { uri, name, type } FormData parts

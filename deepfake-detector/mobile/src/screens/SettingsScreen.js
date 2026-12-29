@@ -2,8 +2,8 @@ import React, { useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 
 import { normalizeBaseUrl } from "../api";
-import { Badge, Button, Card, ErrorBanner } from "../components/ui";
-import { colors, radius, space, type } from "../theme";
+import { Badge, Button, Card, ErrorBanner, ModuleIntro } from "../components/ui";
+import { colors, space, type } from "../theme";
 
 const MODELS = [
   ["text_ready", "Texte"],
@@ -18,12 +18,19 @@ export function SettingsScreen({ apiUrl, connection, status, error, onConnect })
   const checking = connection === "checking" && normalizeBaseUrl(draft) === apiUrl;
   return (
     <>
+      <ModuleIntro
+        label="CONNEXION / SERVEUR"
+        title="Réglages"
+        body="Configurez l’adresse du serveur et vérifiez sa disponibilité."
+        icon="settings"
+      />
       <Card>
         <Text style={type.title}>Adresse du serveur</Text>
         <Text style={type.body}>
           Sur un téléphone, utilisez l’adresse IP locale du PC qui héberge l’API, par exemple http://192.168.1.25:8000.
         </Text>
         <TextInput
+          nativeID="api-server-address"
           accessibilityLabel="Adresse du serveur"
           style={styles.input}
           value={draft}
@@ -63,14 +70,21 @@ export function SettingsScreen({ apiUrl, connection, status, error, onConnect })
 
 const styles = StyleSheet.create({
   input: {
-    minHeight: 50,
+    minHeight: 56,
     borderWidth: 1,
-    borderColor: colors.line,
-    borderRadius: radius.md,
-    backgroundColor: colors.canvas,
-    paddingHorizontal: space.lg,
-    fontSize: 15,
+    borderColor: "#C9D0DE",
+    borderRadius: 12,
+    backgroundColor: colors.surface,
+    paddingHorizontal: space.xl,
+    fontSize: 16,
     color: colors.ink,
   },
-  row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  row: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: space.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.line,
+  },
 });

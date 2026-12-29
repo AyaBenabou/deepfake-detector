@@ -6,6 +6,24 @@ import { Badge, Card, Reveal, Segmented } from "./ui";
 
 const DEFAULT_THRESHOLDS = { human: 0.4, ai: 0.6 };
 
+function MediaResultPreview({ result }) {
+  const heatmap = result.explanation?.heatmaps?.[0];
+  if (heatmap?.image) {
+    return (
+      <View style={styles.resultPreview}>
+        <Image
+          source={{ uri: `data:image/jpeg;base64,${heatmap.image}` }}
+          style={[styles.resultPreviewImage, { aspectRatio: heatmap.width / heatmap.height }]}
+          resizeMode="contain"
+          accessibilityLabel="Aperçu des zones analysées"
+        />
+      </View>
+    );
+  }
+
+  return null;
+}
+
 /** Score placed on a scale that shows the thresholds used for the classification. */
 function ScoreScale({ score, thresholds, lowLabel }) {
   const { human, ai } = thresholds;
@@ -13,7 +31,7 @@ function ScoreScale({ score, thresholds, lowLabel }) {
     <View style={{ gap: space.sm }}>
       <View style={styles.scale}>
         <View style={[styles.zone, { flex: human, backgroundColor: colors.human }]} />
-        <View style={[styles.zone, { flex: ai - human, backgroundColor: "#D9A93A" }]} />
+        <View style={[styles.zone, { flex: ai - human, backgroundColor: colors.uncertain }]} />
         <View style={[styles.zone, { flex: 1 - ai, backgroundColor: colors.ai }]} />
         <View style={[styles.marker, { left: `${score * 100}%` }]} />
       </View>
@@ -30,11 +48,41 @@ function VerdictCard({ result }) {
   const verdict = getVerdict(result);
   const isText = result.media_type === "text";
   const confidence = Math.max(result.score, 1 - result.score);
+  const displayedProbability = verdict.key === "human" ? 1 - result.score : result.score;
+  const probabilityLabel = verdict.key === "human" ? "Probabilité d’authenticité" : "Probabilité IA";
+  const notice =
+    verdict.key === "human"
+      ? "Aucune anomalie détectée"
+      : verdict.key === "ai"
+        ? "Des indices de génération artificielle ont été détectés"
+        : "L’analyse ne permet pas de conclure avec certitude";
   const lowLabel = isText ? "Humain" : "Réel";
   return (
     <Card>
-      <Badge label={`Classe : ${verdict.short}`} color={verdict.color} background={verdict.soft} />
-      <Text style={[type.display, { color: verdict.color }]}>{verdict.title}</Text>
+      <View style={[styles.resultSymbol, { borderColor: verdict.color }]}>
+        <Text style={[styles.resultSymbolText, { color: verdict.color }]}>
+          {verdict.key === "human" ? "✓" : verdict.key === "ai" ? "!" : "?"}
+        </Text>
+      </View>
+      <Badge label={`Classe : ${verdict.short}`} color={verdict.color} background={verdict.soft} style={styles.resultBadge} />
+      <Text style={[type.display, styles.resultTitle, { color: verdict.color }]}>{verdict.title}</Text>
+      {verdict.key === "human" && (
+        <Text style={styles.resultProbability}>
+          {probabilityLabel} : {formatPercent(displayedProbability, 1)}
+        </Text>
+      )}
+      <View style={styles.resultDivider} />
+      {!isText && <MediaResultPreview result={result} />}
+      {!isText && (
+        <View style={[styles.anomalyNotice, { backgroundColor: verdict.soft }]}>
+          <View style={[styles.noticeIcon, { backgroundColor: verdict.color }]}>
+            <Text style={styles.noticeIconText}>
+              {verdict.key === "human" ? "✓" : verdict.key === "ai" ? "!" : "?"}
+            </Text>
+          </View>
+          <Text style={styles.noticeText}>{notice}</Text>
+        </View>
+      )}
       <View style={styles.figures}>
         <View style={styles.figure}>
           <Text style={styles.bigNumber}>{formatPercent(result.score, 1)}</Text>
@@ -442,9 +490,51 @@ const styles = StyleSheet.create({
   heatmapRow: { flexDirection: "row", gap: space.md },
   swatch: { width: 14, height: 14, borderRadius: 4 },
   check: { backgroundColor: colors.canvas, borderRadius: radius.md, padding: space.md, gap: space.xs },
-  figures: { flexDirection: "row", gap: space.lg },
-  figure: { flex: 1 },
-  bigNumber: { fontSize: 26, fontWeight: "700", fontVariant: ["tabular-nums"], color: colors.ink },
+  resultBadge: { alignSelf: "center" },
+  resultTitle: { fontSize: 24, lineHeight: 31, textAlign: "center" },
+  resultSymbol: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    borderWidth: 6,
+    alignSelf: "center",
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: space.xs,
+  },
+  resultSymbolText: { fontSize: 50, lineHeight: 58, fontWeight: "500" },
+  resultProbability: { color: colors.inkSoft, fontSize: 14, textAlign: "center" },
+  resultDivider: { height: 1, backgroundColor: colors.line, marginVertical: space.xs },
+  resultPreview: { maxHeight: 156, overflow: "hidden", borderRadius: 12, backgroundColor: colors.sunken },
+  resultPreviewImage: { width: "100%", maxHeight: 156, backgroundColor: colors.sunken },
+  anomalyNotice: {
+    minHeight: 52,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    marginBottom: space.sm,
+  },
+  noticeIcon: {
+    width: 25,
+    height: 25,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 11,
+  },
+  noticeIconText: { color: colors.onDark, fontSize: 14, fontWeight: "700" },
+  noticeText: { flex: 1, color: colors.ink, fontSize: 14, lineHeight: 20 },
+  figures: { flexDirection: "row", gap: space.md },
+  figure: {
+    flex: 1,
+    gap: space.xs,
+    padding: space.md,
+    borderRadius: 13,
+    backgroundColor: colors.sunken,
+  },
+  bigNumber: { fontSize: 24, fontWeight: "700", fontVariant: ["tabular-nums"], color: colors.ink },
   scale: { flexDirection: "row", gap: 2, height: 10, marginTop: space.xs },
   zone: { height: 10, borderRadius: 3 },
   marker: {
@@ -466,12 +556,12 @@ const styles = StyleSheet.create({
   axis: { width: 2, height: 14, backgroundColor: colors.inkMuted },
   fill: { height: 8, borderRadius: 2 },
   legend: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm },
-  legendItem: { fontSize: 13, lineHeight: 20 },
+  legendItem: { fontSize: 14, lineHeight: 21 },
   analysed: { fontSize: 16, lineHeight: 27, color: colors.inkSoft },
   total: { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: space.md },
   divider: { height: 1, backgroundColor: colors.line },
   scoreRow: { flexDirection: "row", alignItems: "center", gap: space.sm },
-  scoreLabel: { width: 112, fontSize: 13, color: colors.inkSoft },
+  scoreLabel: { width: 112, fontSize: 14, color: colors.inkSoft },
   scoreValue: { width: 48, textAlign: "right" },
   track: { flex: 1, height: 8, borderRadius: 2, backgroundColor: colors.sunken, overflow: "hidden" },
   detailValue: { flex: 1, textAlign: "right", color: colors.ink },

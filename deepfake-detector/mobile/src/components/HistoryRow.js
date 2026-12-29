@@ -40,13 +40,13 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: "row",
     gap: space.md,
-    paddingVertical: space.md,
+    paddingVertical: space.lg,
     borderTopWidth: 1,
     borderTopColor: colors.line,
   },
   first: { borderTopWidth: 0, paddingTop: 0 },
   main: { flex: 1, gap: space.xs },
-  title: { fontSize: 15, lineHeight: 20, fontWeight: "600", color: colors.ink },
+  title: { fontSize: 15, lineHeight: 21, fontWeight: "700", color: colors.ink },
   badge: { alignSelf: "flex-end" },
   side: { alignItems: "flex-end", gap: space.xs },
 });
