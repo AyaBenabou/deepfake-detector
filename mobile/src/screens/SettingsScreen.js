@@ -2,8 +2,8 @@ import React, { useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 
 import { normalizeBaseUrl } from "../api";
-import { Badge, Button, Card, ErrorBanner, Segmented } from "../components/ui";
-import { colors, radius, space, type } from "../theme";
+import { Badge, Button, Card, ErrorBanner, ModuleIntro, Segmented } from "../components/ui";
+import { colors, space, type } from "../theme";
 
 const MODELS = [
   ["text_ready", "Texte"],
@@ -17,10 +17,16 @@ export function SettingsScreen({ apiUrl, mode, onChangeMode, connection, status,
   const checking = connection === "checking" && normalizeBaseUrl(draft) === apiUrl;
   return (
     <>
+      <ModuleIntro
+        label="CONNEXION / SERVEUR"
+        title="Réglages"
+        body="Configurez le mode d’analyse image et l’adresse du serveur API."
+        icon="settings"
+      />
       <Card>
         <Text style={type.title}>Mode d’analyse image</Text>
         <Text style={type.body}>
-          Le mode local exécute le modèle ONNX embarqué sur l’appareil sans serveur. Le mode serveur utilise l’API FastAPI (DINOv2-Large-RINE ou fallback ONNX + occlusion).
+          Local (ONNX) fonctionne hors-ligne sur l’appareil. Serveur (API) utilise DINOv2-Large-RINE ou son fallback ONNX avec explicabilité détaillée.
         </Text>
         <Segmented
           value={mode}
@@ -37,6 +43,7 @@ export function SettingsScreen({ apiUrl, mode, onChangeMode, connection, status,
           Sur un téléphone, utilisez l’adresse IP locale du PC qui héberge l’API, par exemple http://192.168.1.25:8000.
         </Text>
         <TextInput
+          nativeID="api-server-address"
           accessibilityLabel="Adresse du serveur"
           style={styles.input}
           value={draft}
@@ -76,14 +83,21 @@ export function SettingsScreen({ apiUrl, mode, onChangeMode, connection, status,
 
 const styles = StyleSheet.create({
   input: {
-    minHeight: 50,
+    minHeight: 56,
     borderWidth: 1,
-    borderColor: colors.line,
-    borderRadius: radius.md,
-    backgroundColor: colors.canvas,
-    paddingHorizontal: space.lg,
-    fontSize: 15,
+    borderColor: "#C9D0DE",
+    borderRadius: 12,
+    backgroundColor: colors.surface,
+    paddingHorizontal: space.xl,
+    fontSize: 16,
     color: colors.ink,
   },
-  row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  row: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingVertical: space.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.line,
+  },
 });

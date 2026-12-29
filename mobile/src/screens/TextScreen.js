@@ -3,8 +3,8 @@ import { Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { analyzeText } from "../api";
 import { ResultView } from "../components/ResultView";
-import { Button, Card, ErrorBanner, LoadingCard } from "../components/ui";
-import { colors, radius, space, type } from "../theme";
+import { Button, Card, ErrorBanner, LoadingCard, ModuleIntro } from "../components/ui";
+import { colors, space, type } from "../theme";
 
 const FALLBACK_LIMITS = { min_words: 50, max_chars: 20000 };
 
@@ -53,19 +53,28 @@ export function TextScreen({ apiUrl, limits, onResult, scrollToTop }) {
       <>
         <ResultView result={result} />
         <Button title="Modifier le texte" variant="secondary" onPress={() => setResult(null)} />
-        <Button title="Analyser un autre texte" onPress={handleReset} />
+        <Button title="Analyser un autre texte" icon="search" onPress={handleReset} />
       </>
     );
   }
 
   return (
     <>
-      <View style={{ gap: space.xs }}>
-        <Text style={type.display}>Qui a écrit ce texte ?</Text>
-        <Text style={type.body}>Collez un texte en français ou en anglais. Vous verrez quels mots ont pesé.</Text>
-      </View>
+      <ModuleIntro
+        label="01 / ANALYSE TEXTUELLE"
+        title="Qui a écrit ce texte ?"
+        body="Collez un texte en français ou en anglais. Vous verrez quels mots ont pesé."
+        icon="text"
+      />
       <Card>
+        <View style={styles.editorHeader}>
+          <Text style={type.heading}>Votre texte</Text>
+          <View style={styles.wordCount}>
+            <Text style={styles.wordCountText}>{words} mots</Text>
+          </View>
+        </View>
         <TextInput
+          nativeID="analysis-text"
           accessibilityLabel="Texte à analyser"
           style={styles.input}
           value={text}
@@ -89,6 +98,7 @@ export function TextScreen({ apiUrl, limits, onResult, scrollToTop }) {
         <ErrorBanner message={error} onRetry={ready ? handleAnalyze : undefined} />
         <Button
           title={loading ? "Analyse en cours" : "Analyser le texte"}
+          icon="search"
           onPress={handleAnalyze}
           disabled={!ready}
           loading={loading}
@@ -101,11 +111,14 @@ export function TextScreen({ apiUrl, limits, onResult, scrollToTop }) {
 }
 
 const styles = StyleSheet.create({
+  editorHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  wordCount: { backgroundColor: colors.accentSoft, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 10 },
+  wordCountText: { color: colors.accent, fontSize: 14, lineHeight: 20, fontWeight: "600" },
   input: {
-    minHeight: 200,
-    maxHeight: 340,
-    backgroundColor: colors.canvas,
-    borderRadius: radius.md,
+    minHeight: 230,
+    maxHeight: 360,
+    backgroundColor: colors.surface,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: colors.line,
     padding: space.lg,
@@ -113,6 +126,6 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     color: colors.ink,
   },
-  track: { height: 4, borderRadius: 2, backgroundColor: colors.sunken, overflow: "hidden" },
-  fill: { height: 4, backgroundColor: colors.accent },
+  track: { height: 6, borderRadius: 3, backgroundColor: colors.sunken, overflow: "hidden" },
+  fill: { height: 6, backgroundColor: colors.accent },
 });

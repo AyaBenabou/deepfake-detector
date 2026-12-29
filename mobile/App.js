@@ -1,12 +1,25 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { BackHandler, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import {
+  ActivityIndicator,
+  Animated,
+  BackHandler,
+  Easing,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DEFAULT_API_URL, DETECTED_API_URL, fetchServerStatus, normalizeBaseUrl } from "./src/api";
 import { DEFAULT_MODE } from "./src/config";
+import { ShieldMark } from "./src/components/BrandGraphics";
 import { Icon } from "./src/components/Icon";
 import { ResultView } from "./src/components/ResultView";
+import { useReducedMotion } from "./src/components/ui";
 import { HistoryScreen } from "./src/screens/HistoryScreen";
 import { HomeScreen } from "./src/screens/HomeScreen";
 import { MediaScreen } from "./src/screens/MediaScreen";
@@ -15,30 +28,57 @@ import { TextScreen } from "./src/screens/TextScreen";
 import { MAX_HISTORY, createEntry, loadState, saveState } from "./src/storage";
 import { colors, space } from "./src/theme";
 
-const TABS = [
-  { key: "home", label: "Accueil" },
-  { key: "text", label: "Texte" },
-  { key: "media", label: "Média" },
-  { key: "history", label: "Historique" },
-];
+const SCREEN_TITLES = {
+  home: "SynthScan",
+  text: "Analyse du texte",
+  media: "Analyse multimédia",
+  history: "Historique",
+};
 
 /** Screens stay mounted when hidden, so a draft or a running analysis survives navigation. */
 function Page({ visible, scrollRef, children }) {
+  const entrance = useRef(new Animated.Value(0)).current;
+  const reducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    entrance.stopAnimation();
+    if (reducedMotion) {
+      entrance.setValue(visible ? 1 : 0);
+      return undefined;
+    }
+    if (!visible) {
+      entrance.setValue(0);
+      return undefined;
+    }
+    entrance.setValue(0);
+    const animation = Animated.timing(entrance, {
+      toValue: 1,
+      duration: 360,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: Platform.OS !== "web",
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [entrance, reducedMotion, visible]);
+
+  const translateY = entrance.interpolate({ inputRange: [0, 1], outputRange: [18, 0] });
+
   return (
-    <ScrollView
+    <Animated.ScrollView
       ref={scrollRef}
-      style={!visible && styles.hidden}
+      style={[!visible && styles.hidden, { opacity: entrance, transform: [{ translateY }] }]}
       contentContainerStyle={styles.page}
       keyboardShouldPersistTaps="handled"
     >
       {children}
-    </ScrollView>
+    </Animated.ScrollView>
   );
 }
 
 function Main({ initialState }) {
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState("home");
+  const [mediaType, setMediaType] = useState(null);
   const [overlay, setOverlay] = useState(null);
   const [apiUrl, setApiUrl] = useState(initialState.apiUrl || DEFAULT_API_URL);
   const [mode, setMode] = useState(initialState.mode || DEFAULT_MODE);
@@ -102,8 +142,10 @@ function Main({ initialState }) {
   useEffect(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (overlay) setOverlay(null);
-      else if (tab !== "home") setTab("home");
-      else return false;
+      else if (tab !== "home") {
+        setMediaType(null);
+        setTab("home");
+      } else return false;
       return true;
     });
     return () => subscription.remove();
@@ -113,8 +155,13 @@ function Main({ initialState }) {
     setHistory((previous) => [createEntry(title, result), ...previous].slice(0, MAX_HISTORY));
   }, []);
 
-  function navigate(target) {
+  function navigate(target, selectedMediaType = null) {
+    if (target === "settings") {
+      setOverlay({ type: "settings" });
+      return;
+    }
     setOverlay(null);
+    setMediaType(target === "media" ? selectedMediaType || null : null);
     setTab(target);
   }
 
@@ -126,6 +173,10 @@ function Main({ initialState }) {
 
   const openEntry = (entry) => setOverlay({ type: "result", entry });
   const overlayTitle = overlay?.type === "settings" ? "Réglages" : "Résultat";
+  const screenTitle =
+    tab === "media" && mediaType
+      ? { image: "Analyse d’image", audio: "Analyse audio", video: "Analyse vidéo" }[mediaType]
+      : SCREEN_TITLES[tab];
   const shows = (key) => !overlay && tab === key;
 
   return (
@@ -145,16 +196,32 @@ function Main({ initialState }) {
             >
               <Icon name="back" color={colors.ink} size={20} />
             </Pressable>
-            <Text style={styles.headerTitle}>{overlayTitle}</Text>
+            <ShieldMark small />
+            <Text style={[styles.brand, styles.headerTitle]}>{overlayTitle}</Text>
           </>
         ) : (
           <>
-            <Text style={styles.brand}>SynthScan</Text>
-            <View style={[styles.dot, { backgroundColor: connection === "online" ? "#2E9E6B" : connection === "offline" ? colors.ai : "#D9A93A" }]} />
+            {tab !== "home" && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Retour à l’accueil"
+                onPress={() => {
+                  setMediaType(null);
+                  setTab("home");
+                }}
+                style={styles.iconButton}
+              >
+                <Icon name="back" color={colors.ink} size={20} />
+              </Pressable>
+            )}
+            <ShieldMark small />
+            <Text style={[styles.brand, styles.headerTitle]} numberOfLines={1}>
+              {screenTitle}
+            </Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Réglages"
-              onPress={() => setOverlay({ type: "settings" })}
+              onPress={() => navigate("settings")}
               style={styles.iconButton}
             >
               <Icon name="settings" color={colors.ink} size={20} />
@@ -165,7 +232,14 @@ function Main({ initialState }) {
 
       <View style={styles.content}>
         <Page visible={shows("home")}>
-          <HomeScreen history={history} connection={connection} mode={mode} onNavigate={navigate} onOpen={openEntry} />
+          <HomeScreen
+            history={history}
+            connection={connection}
+            status={status}
+            mode={mode}
+            onNavigate={navigate}
+            onOpen={openEntry}
+          />
         </Page>
         <Page visible={shows("text")} scrollRef={textScroll}>
           <TextScreen
@@ -181,12 +255,19 @@ function Main({ initialState }) {
             mode={mode}
             onChangeMode={setMode}
             status={status}
+            mediaType={mediaType}
+            onNavigate={navigate}
             onResult={addResult}
             scrollToTop={() => mediaScroll.current?.scrollTo({ y: 0, animated: false })}
           />
         </Page>
         <Page visible={shows("history")}>
-          <HistoryScreen history={history} onOpen={openEntry} onClear={() => setHistory([])} onNavigate={navigate} />
+          <HistoryScreen
+            history={history}
+            onOpen={openEntry}
+            onClear={() => setHistory([])}
+            onNavigate={navigate}
+          />
         </Page>
         {overlay && (
           <Page visible>
@@ -207,59 +288,123 @@ function Main({ initialState }) {
           </Page>
         )}
       </View>
-
-      {!overlay && (
-        <View style={[styles.tabBar, { paddingBottom: Math.max(insets.bottom, space.sm) }]}>
-          {TABS.map(({ key, label }) => {
-            const active = tab === key;
-            const color = active ? colors.accent : colors.inkMuted;
-            return (
-              <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: active }} onPress={() => navigate(key)} style={styles.tab}>
-                <Icon name={key} color={color} size={22} />
-                <Text style={[styles.tabLabel, { color }]}>{label}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
     </KeyboardAvoidingView>
+  );
+}
+
+function SplashScreen() {
+  const reveal = useRef(new Animated.Value(0)).current;
+  const reducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    if (reducedMotion) {
+      reveal.setValue(1);
+      return undefined;
+    }
+    const animation = Animated.sequence([
+      Animated.timing(reveal, {
+        toValue: 1,
+        duration: 620,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: Platform.OS !== "web",
+      }),
+      Animated.delay(130),
+      Animated.timing(reveal, {
+        toValue: 0.92,
+        duration: 120,
+        useNativeDriver: Platform.OS !== "web",
+      }),
+      Animated.spring(reveal, {
+        toValue: 1,
+        friction: 5,
+        tension: 110,
+        useNativeDriver: Platform.OS !== "web",
+      }),
+    ]);
+    animation.start();
+    return () => animation.stop();
+  }, [reveal, reducedMotion]);
+
+  const scale = reveal.interpolate({ inputRange: [0, 1], outputRange: [0.76, 1] });
+  const copyOpacity = reveal.interpolate({ inputRange: [0, 0.55, 1], outputRange: [0, 0, 1] });
+  const copyOffset = reveal.interpolate({ inputRange: [0, 1], outputRange: [8, 0] });
+
+  return (
+    <View style={styles.splash}>
+      <Animated.View style={[styles.splashMark, { opacity: reveal, transform: [{ scale }] }]}>
+        <ShieldMark />
+      </Animated.View>
+      <Animated.Text style={[styles.splashTitle, { opacity: copyOpacity, transform: [{ translateY: copyOffset }] }]}>
+        SynthScan
+      </Animated.Text>
+      <Animated.Text style={[styles.splashSubtitle, { opacity: copyOpacity, transform: [{ translateY: copyOffset }] }]}>
+        Vérifiez l’authenticité de vos contenus
+      </Animated.Text>
+      <ActivityIndicator style={styles.splashLoader} color={colors.accent} size="small" />
+    </View>
   );
 }
 
 export default function App() {
   const [initialState, setInitialState] = useState(null);
   useEffect(() => {
-    loadState().then(setInitialState);
+    let active = true;
+    let timer;
+    const startedAt = Date.now();
+    loadState().then((state) => {
+      const remaining = Math.max(0, 1200 - (Date.now() - startedAt));
+      timer = setTimeout(() => {
+        if (active) setInitialState(state);
+      }, remaining);
+    });
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
   }, []);
-  return <SafeAreaProvider>{initialState ? <Main initialState={initialState} /> : <View style={styles.app} />}</SafeAreaProvider>;
+  return (
+    <SafeAreaProvider>
+      {initialState ? <Main initialState={initialState} /> : <SplashScreen />}
+    </SafeAreaProvider>
+  );
 }
 
 const styles = StyleSheet.create({
   app: { flex: 1, backgroundColor: colors.canvas },
+  splash: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.canvas, padding: space.xl },
+  splashMark: { marginBottom: space.lg },
+  splashTitle: { fontSize: 24, lineHeight: 32, fontWeight: "800", letterSpacing: -0.5, color: colors.ink },
+  splashSubtitle: { marginTop: space.xs, textAlign: "center", fontSize: 15, lineHeight: 22, color: colors.inkMuted },
+  splashLoader: { marginTop: space.xl },
   hidden: { display: "none" },
   header: {
     flexDirection: "row",
     alignItems: "center",
-    minHeight: 56,
+    minHeight: 64,
     paddingHorizontal: space.lg,
-    gap: space.sm,
+    gap: space.md,
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.line,
   },
-  brand: { flex: 1, fontSize: 18, fontWeight: "700", color: colors.ink },
-  headerTitle: { fontSize: 17, fontWeight: "700", color: colors.ink },
-  dot: { width: 9, height: 9, borderRadius: 5 },
-  iconButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  content: { flex: 1 },
-  page: { padding: space.lg, paddingBottom: space.xxl, gap: space.lg, maxWidth: 560, width: "100%", alignSelf: "center" },
-  tabBar: {
-    flexDirection: "row",
-    backgroundColor: colors.surface,
-    borderTopWidth: 1,
-    borderTopColor: colors.line,
-    paddingTop: space.sm,
+  headerTitle: { flex: 1 },
+  brand: { fontSize: 17, fontWeight: "700", color: colors.ink, letterSpacing: -0.2 },
+  iconButton: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 12,
+    backgroundColor: colors.canvas,
   },
-  tab: { flex: 1, alignItems: "center", gap: 3, minHeight: 44 },
-  tabLabel: { fontSize: 11, fontWeight: "700" },
+  content: { flex: 1 },
+  page: {
+    width: "100%",
+    maxWidth: 560,
+    alignSelf: "center",
+    paddingHorizontal: space.lg,
+    paddingTop: space.lg,
+    paddingBottom: space.xxl,
+    gap: space.md,
+  },
 });
