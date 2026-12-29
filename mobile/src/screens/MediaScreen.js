@@ -3,9 +3,10 @@ import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import * as DocumentPicker from "expo-document-picker";
 
 import { analyzeMedia, detectMediaType } from "../api";
+import { analyzeMediaLocally, getEdgeCapabilities } from "../edge";
 import { Icon } from "../components/Icon";
 import { ResultView } from "../components/ResultView";
-import { Badge, Button, Card, ErrorBanner, LoadingCard, ModuleIntro } from "../components/ui";
+import { Badge, Button, Card, ErrorBanner, LoadingCard, ModuleIntro, Segmented } from "../components/ui";
 import { colors, space, type } from "../theme";
 
 const MEDIA_HEADINGS = { image: "Analyser une image", audio: "Analyser un audio", video: "Analyser une vidéo" };
@@ -24,6 +25,8 @@ function formatFileSize(bytes) {
 }
 
 export function MediaScreen({ apiUrl, status, mediaType, onNavigate, onResult, scrollToTop }) {
+  const edgeCaps = getEdgeCapabilities();
+  const [mode, setMode] = useState(edgeCaps.onnxRuntimeAvailable ? "local" : "server");
   const [selectedFile, setSelectedFile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -45,8 +48,11 @@ export function MediaScreen({ apiUrl, status, mediaType, onNavigate, onResult, s
     setError("");
   }, [mediaType]);
 
-  // Only claim a model is missing when the server said so.
-  const unavailable = !!selectedFile && status?.[`${selectedFile.mediaType}_ready`] === false;
+  // Only claim a model is missing when the active execution mode cannot run it.
+  const unavailable =
+    mode === "server"
+      ? !!selectedFile && status?.[`${selectedFile.mediaType}_ready`] === false
+      : !!selectedFile && !edgeCaps[selectedFile.mediaType];
 
   async function handlePickFile() {
     setError("");
@@ -77,7 +83,7 @@ export function MediaScreen({ apiUrl, status, mediaType, onNavigate, onResult, s
     setError("");
     setLoading(true);
     try {
-      const data = await analyzeMedia(apiUrl, selectedFile);
+      const data = mode === "local" ? await analyzeMediaLocally(selectedFile) : await analyzeMedia(apiUrl, selectedFile);
       if (request !== requestId.current) return;
       setResult(data);
       onResult(selectedFile.name || "Média", data);
@@ -127,6 +133,20 @@ export function MediaScreen({ apiUrl, status, mediaType, onNavigate, onResult, s
         </Pressable>
       )}
       <Card>
+        <Segmented
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: "local", label: "Local (Edge ONNX)" },
+            { value: "server", label: "Serveur (API)" },
+          ]}
+        />
+        {mode === "local" && !edgeCaps.onnxRuntimeAvailable && (
+          <Text style={[type.small, { color: colors.uncertain }]}>
+            Expo Go ne contient pas ONNX Runtime : utilisez le mode Serveur (API) ici, ou compilez l’APK EAS pour
+            l’Edge hors-ligne (Image / Vidéo / Audio).
+          </Text>
+        )}
         {selectedFile ? (
           <View style={styles.selectedFile}>
             {selectedFile.mediaType === "image" && selectedFile.uri ? (
@@ -155,10 +175,16 @@ export function MediaScreen({ apiUrl, status, mediaType, onNavigate, onResult, s
             <Text style={type.small}>Vidéo : MP4, MOV, AVI (500 Mo maximum)</Text>
           </View>
         )}
-        {unavailable && (
+        {unavailable && mode === "server" && (
           <Text style={[type.small, { color: colors.uncertain }]}>
             Le modèle {TYPE_LABELS[selectedFile.mediaType].toLowerCase()} n’est pas installé sur ce serveur :
             l’analyse échouera tant qu’il manque.
+          </Text>
+        )}
+        {unavailable && mode === "local" && edgeCaps.onnxRuntimeAvailable && selectedFile.mediaType === "audio" && (
+          <Text style={[type.small, { color: colors.uncertain }]}>
+            Le Student audio ONNX (audio_student_int8.onnx) n’est pas encore embarqué : lancez la distillation Colab ou
+            basculez sur Serveur (XLS-R 300M).
           </Text>
         )}
         <ErrorBanner message={error} onRetry={selectedFile ? handleAnalyze : undefined} />

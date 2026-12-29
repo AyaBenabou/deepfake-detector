@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 
 import { normalizeBaseUrl } from "../api";
+import { getEdgeCapabilities } from "../edge";
 import { Badge, Button, Card, ErrorBanner, ModuleIntro } from "../components/ui";
 import { colors, space, type } from "../theme";
 
@@ -14,6 +15,7 @@ const MODELS = [
 
 export function SettingsScreen({ apiUrl, connection, status, error, onConnect }) {
   const [draft, setDraft] = useState(apiUrl);
+  const edgeCaps = getEdgeCapabilities();
   // A new address can be submitted while the previous one is still being tried.
   const checking = connection === "checking" && normalizeBaseUrl(draft) === apiUrl;
   return (
@@ -48,6 +50,41 @@ export function SettingsScreen({ apiUrl, connection, status, error, onConnect })
           disabled={!draft.trim()}
           onPress={() => onConnect(draft)}
         />
+      </Card>
+      <Card>
+        <Text style={type.title}>Modèles Edge (hors-ligne)</Text>
+        <View style={styles.row}>
+          <Text style={type.body}>Texte (TF-IDF JSON · JS pur)</Text>
+          <Badge label="Prêt" />
+        </View>
+        <View style={styles.row}>
+          <Text style={type.body}>Image (INT8 ONNX)</Text>
+          {edgeCaps.image ? (
+            <Badge label="Prêt" />
+          ) : (
+            <Badge label="APK requis" color={colors.uncertain} background={colors.uncertainSoft} />
+          )}
+        </View>
+        <View style={styles.row}>
+          <Text style={type.body}>Vidéo (Frames + INT8 ONNX)</Text>
+          {edgeCaps.video ? (
+            <Badge label="Prêt" />
+          ) : (
+            <Badge label="APK requis" color={colors.uncertain} background={colors.uncertainSoft} />
+          )}
+        </View>
+        <View style={styles.row}>
+          <Text style={type.body}>Audio (Student distillé ONNX)</Text>
+          {edgeCaps.audio ? (
+            <Badge label="Prêt" />
+          ) : (
+            <Badge
+              label={edgeCaps.onnxRuntimeAvailable ? "À distiller" : "APK requis"}
+              color={colors.uncertain}
+              background={colors.uncertainSoft}
+            />
+          )}
+        </View>
       </Card>
       {connection === "online" && (
         <Card>

@@ -13,7 +13,8 @@
       "bundleIdentifier": "com.ensmr.deepfakedetector"
     },
     "plugins": [
-      "expo-status-bar"
+      "expo-status-bar",
+      "onnxruntime-react-native"
     ]
   }
 }

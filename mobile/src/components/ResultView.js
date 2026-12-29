@@ -456,6 +456,7 @@ function MediaExplanation({ result }) {
 
 function Details({ result }) {
   const rows = [
+    ["Mode d’exécution", result.execution === "local" ? "Local (Edge · hors-ligne)" : "Serveur (API)"],
     ["Modèle", Object.keys(result.models || {}).join(", ")],
     ["Mots analysés", result.word_count],
     ["Durée du média", result.duration_seconds != null ? seconds(result.duration_seconds) : null],
