@@ -126,7 +126,7 @@ async def analyze_modality(modality: str, file: UploadFile = File(...)):
 
 @app.post("/api/audio/analyze")
 async def analyze_audio(file: UploadFile = File(...)):
-    """Route dédiée à l'analyse audio (ResNet-18 Log-Mel)."""
+    """Route dédiée à l'analyse audio (Wav2Vec2 XLS-R 300M)."""
     return await _run_analysis("audio", file)
 
 

@@ -5,7 +5,7 @@ Application minimaliste et modulaire à **double mode d'exécution** :
 - **Mode Serveur (API FastAPI)** : envoi stateless vers l'API REST FastAPI (`POST /analyze`) pour les 3 modalités :
   - **Image** : EfficientNet-B0 (`effb0_faces.pt`) + Grad-CAM
   - **Vidéo** : ensemble EfficientNet-B0 (`efficientnet_b0_best.pt`) + ResNet50 (`resnet50_best.pt`) sur 16 frames OpenCV
-  - **Audio** : ResNet-18 sur spectrogrammes Log-Mel 16 kHz / fenêtres de 4s (`best_audio_model.pth`)
+  - **Audio** : Wav2Vec2 XLS-R 300M multilingue sur forme d'onde 16 kHz / fenêtres de 4s (`best_audio_xlsr.pt`)
 
 ---
 
@@ -13,7 +13,10 @@ Application minimaliste et modulaire à **double mode d'exécution** :
 
 ```text
 audio/
-└── 01_exploration_audio_deepfake.py   # Script d'entraînement / évaluation ResNet-18 Log-Mel
+├── 01_exploration_audio_deepfake.py   # Baseline v1 (ResNet-18 Log-Mel)
+├── 02_Train_XLSR_Audio_Deepfake.ipynb # Entraînement v2 (Wav2Vec2 XLS-R 300M, InTheWild + FR)
+├── history_v2.json                    # Historique des 10 époques (AUC / EER)
+└── metrics_v2.json                    # Évaluation finale (standard & compressée MP3)
 
 backend/
 ├── main.py                            # API REST stateless (/health, /api/status, /analyze, /analyze/{modality}, /api/audio|video/analyze)
@@ -23,12 +26,12 @@ backend/
 │   ├── effb0_faces.pt                 # Modèle image (EfficientNet-B0 timm, 2 classes)
 │   ├── efficientnet_b0_best.pt        # Modèle vidéo #1 (torchvision EfficientNet-B0, 1 logit)
 │   ├── resnet50_best.pt               # Modèle vidéo #2 (torchvision ResNet50, 1 logit)
-│   └── best_audio_model.pth           # Modèle audio (ResNet-18 1 canal, à placer localement)
+│   └── best_audio_xlsr.pt             # Modèle audio v2 (Wav2Vec2 XLS-R 300M fine-tuné, à placer localement)
 └── models/
     ├── fusion.py                      # Règle des 3 bandes + format JSON commun
     ├── image_model.py                 # EfficientNet-B0 + Grad-CAM
     ├── video_model.py                 # Ensemble EfficientNet-B0 + ResNet50 (16 frames OpenCV)
-    └── audio_model.py                 # ResNet-18 Log-Mel 16 kHz + découpage par fenêtres de 4s
+    └── audio_model.py                 # Wav2Vec2 XLS-R 300M 16 kHz + calibration EER + fenêtres de 4s
 
 mobile/
 ├── App.js                             # Écran unique minimal (image / vidéo / audio)
@@ -84,7 +87,7 @@ npm install
 2. Vérifie les checkpoints dans `backend/weights/` :
    - `effb0_faces.pt` (image) — déjà présent
    - `efficientnet_b0_best.pt` et `resnet50_best.pt` (vidéo) — déjà présents
-   - `best_audio_model.pth` (audio) — généré par `audio/01_exploration_audio_deepfake.py` (à placer dans `backend/weights/`)
+   - `best_audio_xlsr.pt` (audio) — généré par `audio/02_Train_XLSR_Audio_Deepfake.ipynb` (à placer dans `backend/weights/`)
 3. Lance le serveur FastAPI :
    ```powershell
    cd backend

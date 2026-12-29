@@ -12,3 +12,4 @@ onnxruntime
 opencv-python-headless
 librosa
 soundfile
+transformers

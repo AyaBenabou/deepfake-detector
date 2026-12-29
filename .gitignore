@@ -18,3 +18,4 @@ Thumbs.db
 
 # Poids serveur volumineux (>100 Mo, hors GitHub)
 backend/weights/server_dinov2_l_merged.pt
+backend/weights/best_audio_xlsr.pt
