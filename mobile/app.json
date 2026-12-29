@@ -1,23 +1,19 @@
 {
   "expo": {
-    "name": "SynthScan",
-    "slug": "synthscan",
+    "name": "DeepFake Detector",
+    "slug": "deepfake-detector",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "plugins": [
-      "onnxruntime-react-native"
-    ],
-    "web": {
-      "bundler": "metro"
-    },
     "android": {
-      "package": "com.synthscan.app"
+      "package": "com.ensmr.deepfakedetector"
     },
-    "extra": {
-      "eas": {
-        "projectId": "f9cea5c7-7cc6-4e38-8116-44e54866e770"
-      }
-    }
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.ensmr.deepfakedetector"
+    },
+    "plugins": [
+      "expo-status-bar"
+    ]
   }
 }
